@@ -11,6 +11,7 @@ const LLM_URL = process.env.LLM_URL || 'https://open.bigmodel.cn/api/coding/paas
 const LLM_MODEL = process.env.LLM_MODEL || 'glm-5.3'
 const DATA = path.join(__dirname, 'data')
 const STATE = path.join(DATA, 'state.json')
+const PREV = [0, 1, 2].map(n => path.join(DATA, `state.prev${n + 1}.json`)) // PUT 前滚动备份的三代链，误写可手工恢复
 const PUBLIC = path.join(__dirname, 'public')
 const XUEXI = process.env.XUEXI_DIR || '/opt/xuexi' // xl 课程库镜像目录，不存在时该路径返回 404
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }
@@ -29,10 +30,26 @@ const send = (req, res, code, body, type = 'application/json') => {
   res.end(payload)
 }
 
+// 请求体读取：超 5MB 直接 413 拒收（state 正常 <500KB，上限防失控上传把内存/磁盘打爆）；
+// 非法 JSON 报 400。done 标记保证 fail 后 end 不再重复结算。
+const BODY_MAX = 5 * 1024 * 1024
 const readBody = req => new Promise((ok, fail) => {
-  let s = ''
-  req.on('data', c => { s += c })
-  req.on('end', () => { try { ok(JSON.parse(s)) } catch (e) { fail(e) } })
+  let s = '', done = false
+  req.on('data', c => {
+    if (done) return
+    s += c
+    if (s.length > BODY_MAX) {
+      done = true
+      fail(Object.assign(new Error('请求体超过 5MB 上限 / request body exceeds the 5MB limit'), { status: 413 }))
+      req.pause() // 停读但不 destroy：让 413 应答能完整送达，背压挡住余下数据
+    }
+  })
+  req.on('end', () => {
+    if (done) return
+    done = true
+    try { ok(JSON.parse(s)) } catch (e) { fail(Object.assign(new Error('请求体不是合法 JSON / request body is not valid JSON'), { status: 400 })) }
+  })
+  req.on('error', e => { if (!done) { done = true; fail(e) } })
 })
 
 // 生成参数由前端按场景传：生成类 max_tokens 24576（2026-11-28-03） + temperature 0.4 + reasoning_effort high，对话类走默认（2048/0.7/low）。
@@ -104,8 +121,16 @@ http.createServer(async (req, res) => {
     }
     if (pathname === '/api/state' && req.method === 'PUT') {
       // ponytail: 整份覆盖、后写赢；一个人用够了，多端同时编辑才需要合并
+      // 误写保护（P1-1'）：覆盖前把现行 state 滚动进 prev 三代备份（旧 prev1→prev2→prev3 淘汰），
+      // 坏 JSON / 非 state 形状（缺 targets 数组）直接 400 拒绝，state 与 prev 链都不动。
       const state = await readBody(req)
+      if (typeof state !== 'object' || state === null || Array.isArray(state) || !Array.isArray(state.targets))
+        return send(req, res, 400, { error: 'state 必须是含 targets 数组的对象 / state must be an object with a targets array' })
+      // 先写 .tmp 再轮转：stringify 失败时连 prev 链都不动；rename 全程原子，进程死在窗口期也只剩旧文件完好
       fs.writeFileSync(STATE + '.tmp', JSON.stringify(state))
+      for (const [from, to] of [[PREV[1], PREV[2]], [PREV[0], PREV[1]], [STATE, PREV[0]]]) // prev2→prev3 淘汰最老，腾出 prev1 接现行 state
+        if (fs.existsSync(from)) fs.renameSync(from, to)
+      if (fs.existsSync(STATE)) fs.renameSync(STATE, PREV[0])
       fs.renameSync(STATE + '.tmp', STATE)
       return send(req, res, 200, { ok: true })
     }
@@ -131,7 +156,7 @@ http.createServer(async (req, res) => {
     const target = file.startsWith(PUBLIC) && fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(PUBLIC, 'index.html')
     send(req, res, 200, fs.readFileSync(target), TYPES[path.extname(target)] || 'application/octet-stream')
   } catch (e) {
-    send(req, res, 500, { error: e.message })
+    send(req, res, e.status || 500, { error: e.message }) // readBody 的 413/400 带状态透传，其余仍 500
   } finally {
     // 请求日志：/api/* 每请求一行元数据（method/path/status/耗时），静态资源与 /xuexi 不记；
     // query 不落（防把用户数据带进日志），404/500 异常路径同样有行——status 就是为此。journald 自管轮转。
