@@ -1,5 +1,7 @@
-// 用法：node daily.js remind|question   读面霸的 state.json，通过 Bark 推送
-//   remind   每天 8:30：明天（和今天）有笔试/面试的目标岗位，提醒复习
+// 用法：node daily.js remind|nudge|question   读面霸的 state.json，通过 Bark 推送
+//   remind   每天 8:30：明天（和今天）有笔试/面试的目标岗位，提醒复习；
+//            同时跟进「已投递且整 5 天无进展」的目标（第 5/10/15…天各提醒一次，从最后一条进度日期推算，免存状态）
+//   nudge    每天 20:30：当天还没练习就催一下（已经练过或没有任务就不打扰）
 //   question 每天 12:30：从薄弱项里轮着挑一条追问当每日一题，点开直达差距详情页
 // 配置在 /etc/ops.env：BARK_KEY、MIANBA_URL（如 https://xxx.ts.net）
 const fs = require("fs");
@@ -85,5 +87,5 @@ async function bark(title, body, url, level = "active") {
     console.log(`question: ${pick.title} / ${pick.body.slice(0, 40)}`);
     return;
   }
-  throw new Error("用法：node daily.js remind|question");
+  throw new Error("用法：node daily.js remind|nudge|question");
 })().catch((e) => { console.error(e.message); process.exit(1); });

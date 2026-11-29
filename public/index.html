@@ -175,7 +175,7 @@
   <a href="#/practice" data-t=practice><span class=ico>🎯</span><span class=tlabel>练习</span></a>
   <a href="#/me" data-t=me><span class=ico>👤</span><span class=tlabel>我的</span></a>
 </nav>
-<div id=selbar><button class="chip" onclick="explainTerm(selInfo.term, selInfo.src)">📖 讲解</button><button class="chip" onclick="noteTerm(selInfo.term, '', selInfo.src)">📒 记笔记</button></div>
+<div id=selbar><button class="chip" data-i=explain onclick="explainTerm(selInfo.term, selInfo.src)">📖 讲解</button><button class="chip" data-i=note onclick="noteTerm(selInfo.term, '', selInfo.src)">📒 记笔记</button></div>
 <div id=sheet></div>
 <div id=busybar><span class=spin></span><span id=busylabel>AI 思考中</span> <b id=busysec></b></div>
 <script src="/app.js"></script>

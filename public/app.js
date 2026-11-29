@@ -27,8 +27,9 @@ function applyLang() {
   document.title = L('面霸', 'Mianba')
   document.querySelectorAll('#tabs a').forEach(a => { const p = TABS[a.dataset.t]; if (p) a.querySelector('.tlabel').textContent = L(...p) })
   const bl = $('#busylabel'); if (bl) bl.textContent = L('AI 思考中', 'AI thinking')
-  const sb = document.querySelectorAll('#selbar .chip')
-  if (sb.length === 2) { sb[0].textContent = L('📖 讲解', '📖 Explain'); sb[1].textContent = L('📒 记笔记', '📒 Save note') }
+  // 划词条按钮按 data-i 定位（#5：原来靠 chip 数量===2 猜位置，多一个按钮就错位）
+  const be = $('#selbar [data-i=explain]'); if (be) be.textContent = L('📖 讲解', '📖 Explain')
+  const bn = $('#selbar [data-i=note]'); if (bn) bn.textContent = L('📒 记笔记', '📒 Save note')
   const ls = $('#app .loading small'); if (ls) ls.textContent = L('加载中…', 'Loading…')
 }
 function setLang(l) { localStorage.setItem('mianba.lang', l); applyLang(); route() }
@@ -68,8 +69,9 @@ function explainTerm(term, src) {
 let sheetPin = false
 function showSheet(rec) {
   const sh = $('#sheet')
+  if (!sheetPin) resetSheetPos() // #3：未 pin 时新讲解回默认底部位置；pin 期间保持用户摆的位置
   sh.innerHTML = `<div class="card md"><div class=shead id=shead><span class=shandle><b>${esc(rec.term)}</b> <small style="display:inline">${esc(rec.src)}</small></span><button class="chip ${sheetPin ? 'on' : ''}" onclick="togglePin()">📌</button></div>${md(rec.explain)}
-${rec.en != null ? `<div class="md tren">${md(rec.en)}</div>` : transHTML(rec, `trExplain(this, '${rec.id}')`)}
+${hasEn(rec) ? `<div class="md tren">${md(rec.en)}</div>` : transHTML(rec, `trExplain(this, '${rec.id}')`)}
 <div class=chips><button class="chip on" onclick="noteTerm(${esc(JSON.stringify(rec.term))}, '', ${esc(JSON.stringify(rec.src))})">${L('📒 记到笔记', '📒 Save to notes')}</button><button class="chip" onclick="location.hash='#/history'">${L('🕘 历史', '🕘 History')}</button><button class="chip" onclick="hideSheet()">${L('收起', 'Dismiss')}</button></div></div>`
   sh.classList.add('show')
   bindSheetDrag()
@@ -104,18 +106,20 @@ function bindSheetDrag() {
     sh.style.left = r.left + 'px'; sh.style.top = r.top + 'px'
     sh.style.right = 'auto'; sh.style.bottom = 'auto'; sh.style.transform = 'none'
     const sx = e.clientX, sy = e.clientY
-    h.setPointerCapture(e.pointerId) // 捕获后移出标题区也能继续拖
+    // 捕获后移出标题区也能继续拖；#2 兜底：老浏览器没有（或拒绝）setPointerCapture 就退回听 window
+    let carrier = h
+    if (typeof h.setPointerCapture === 'function') { try { h.setPointerCapture(e.pointerId) } catch (err) { carrier = window } }
+    else carrier = window
+    const ctl = new AbortController() // #1：up/cancel/失捕任一出口都收监听并清 transition，打断不留残渣
     const mv = ev => { // 别拖出屏幕
       sh.style.left = Math.min(Math.max(4, r.left + ev.clientX - sx), Math.max(4, innerWidth - r.width - 4)) + 'px'
       sh.style.top = Math.min(Math.max(4, r.top + ev.clientY - sy), Math.max(4, innerHeight - 24)) + 'px'
     }
-    const up = () => {
-      h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up)
-      sh.style.transition = ''
-    }
-    h.addEventListener('pointermove', mv)
-    h.addEventListener('pointerup', up)
-    h.addEventListener('pointercancel', up)
+    const up = () => { ctl.abort(); sh.style.transition = '' }
+    carrier.addEventListener('pointermove', mv, { signal: ctl.signal })
+    carrier.addEventListener('pointerup', up, { signal: ctl.signal })
+    carrier.addEventListener('pointercancel', up, { signal: ctl.signal })
+    if (carrier === h) h.addEventListener('lostpointercapture', up, { signal: ctl.signal })
   })
 }
 
@@ -136,12 +140,25 @@ let busy = false
 let J = null // 岗位雷达：null 加载中，false 服务器没接巡检数据
 const jf = { view: 'todo', sort: 'new', q: '' }
 
-async function api(url, body, method = body ? 'POST' : 'GET') {
-  const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) })
+async function api(url, body, method = body ? 'POST' : 'GET', timeout = 30_000) {
+  // P2-3'：没有超时的 fetch 会把 busy 永久挂死（断网/挂起时按钮再也点不动）。默认 30s，
+  // LLM 长调用由调用方传与服务端同式的超时；超时/断网都翻成可读错误交给 withBusy 弹出。
+  const sig = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(timeout) : undefined // 老浏览器没这 API 就退回无超时（不炸）
+  let r
+  try {
+    r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body), ...(sig && { signal: sig }) })
+  } catch (e) {
+    throw new Error(e?.name === 'TimeoutError' || e?.name === 'AbortError'
+      ? L('请求超时（', 'Request timed out (') + Math.round(timeout / 1000) + L(' 秒），请重试', 's) — please retry')
+      : L('网络错误：', 'Network error: ') + (e?.message || e))
+  }
   const j = await r.json()
   if (!r.ok) throw new Error(j.error || r.statusText)
   return j
 }
+// LLM 调用的前端超时与 server.js 服务端同式对齐（封顶 10 分钟、下限 2 分钟、随 max_tokens 放宽），
+// 前端不在服务端放弃之前先放弃；不知道 max_tokens 的按服务端默认 2048 算
+const llmTimeout = mt => Math.min(600_000, Math.max(120_000, 60_000 + (Number.isFinite(Number(mt)) ? Number(mt) : 2048) * 60))
 // localStorage 缓存（手机走中继链路慢，缓存让第二次打开秒出页面；v 变了就作废重来）
 const CACHE_V = 4 // 4：jobs 改瘦列表（无 jd/score_reason 正文），旧的全量缓存作废
 const cache = {
@@ -167,8 +184,11 @@ const loadJobs = () => api('/api/jobs').then(j => {
 // 指令追加在 system 末尾、优先级最高（要压过 prompt 正文里写死的语言要求）
 const zhDirective = '\n\n（回答请全程使用中文。）'
 // 对话默认 reasoning_effort low（快、基本不思考）；生成类调用第三参覆盖：{ max_tokens, temperature, reasoning_effort: 'high' }，由服务端透传 LLM
+// chatFull/chat 拆两层（P2-2'）：入库类调用（tailor/intel）要拿 truncated 自己决定去留，聊天类只管显示内容
+const chatFull = async (system, messages, opts = {}) =>
+  api('/api/chat', { system: system + zhDirective, messages, reasoning_effort: 'low', ...opts }, 'POST', llmTimeout(opts.max_tokens))
 const chat = async (system, messages, opts = {}) => {
-  const r = await api('/api/chat', { system: system + zhDirective, messages, reasoning_effort: 'low', ...opts })
+  const r = await chatFull(system, messages, opts)
   if (r.truncated) alert(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
   return r.content
 }
@@ -177,7 +197,7 @@ const chat = async (system, messages, opts = {}) => {
 // askJSON 的活都是结构化抽取，low 档思考≈0、又快又稳（服务器侧实测两连过），与
 // chat() 的默认 low 对齐；生成类参数 4096/0.4 与 B0 约定一致。
 async function askJSON(system, user) {
-  const r = await api('/api/chat', { system: system + zhDirective, messages: [{ role: 'user', content: user }], json: true, max_tokens: 4096, temperature: 0.4, reasoning_effort: 'low' })
+  const r = await api('/api/chat', { system: system + zhDirective, messages: [{ role: 'user', content: user }], json: true, max_tokens: 4096, temperature: 0.4, reasoning_effort: 'low' }, 'POST', llmTimeout(4096))
   if (r.truncated) throw new Error(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
   try { return JSON.parse(r.content.replace(/```json|```/g, '').trim()) } catch { throw new Error(L('AI 返回格式不对，再试一次', 'AI returned an unexpected format, try again')) }
 }
@@ -195,27 +215,33 @@ async function withBusy(fn) {
 }
 
 // ---------- 按需翻译：对话消息与划词讲解的「译 EN」，译文存记录的 en 字段随 state 持久化 ----------
-// 翻译按钮就地把自身替换成英文区，不整页重画（不打断输入框草稿和滚动位置）；已译（en 非空）不再调 LLM
+// 翻译按钮就地把自身替换成英文区，不整页重画（不打断输入框草稿和滚动位置）；已译（en 非空白）不再调 LLM
+// #10：LLM 空串/纯空白不算已译——当失败处理，按钮可重点，不落空英文区
+const hasEn = rec => rec?.en != null && String(rec.en).trim() !== ''
 async function translateRec(btn, rec) {
-  if (!rec || rec.en != null) return
+  if (!rec || hasEn(rec)) return
   withBusy(async () => {
     btn.disabled = true
     btn.textContent = L('译 EN…', 'Translating…')
     try {
       // 翻译要输出英文，绕开 chat() 的恒定中文指令，单独直调；reasoning_effort low 同 askJSON：不带 effort 时默认档思考会吃光 max_tokens 导致译文截断（2026-11-28 排查）
-      const r = await api('/api/chat', { system: P.trans, messages: [{ role: 'user', content: rec.explain ?? rec.content }], reasoning_effort: 'low' })
+      const r = await api('/api/chat', { system: P.trans, messages: [{ role: 'user', content: rec.explain ?? rec.content }], reasoning_effort: 'low' }, 'POST', llmTimeout())
       // 截断的半截译文不入库：en 保持 null，finally 走「恢复按钮可重点」路径（-03 逻辑不动），错误文案与 askJSON 截断分支对齐
       if (r.truncated) throw new Error(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
+      // #10：空译文同样不入库，按失败处理可重点
+      if (!String(r.content ?? '').trim()) throw new Error(L('AI 返回了空译文，再试一次', 'AI returned an empty translation, try again'))
       rec.en = r.content
-      await save()
+      // #7：译文生成了但 save 失败——如实告知只在内存里，别让用户以为已持久化；译文照常显示，网络稳定后重点一次即入库
+      try { await save() } catch (e) {
+        alert(L('译文已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点译即可入库：', 'Translation generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Translate again once stable to persist it: ') + e.message)
+      }
       btn.outerHTML = `<div class="md tren">${md(rec.en)}</div>`
     } finally {
-      // save 抛错时上面的 outerHTML 替换不会执行、按钮仍挂在 DOM 上停在忙碌态：
-      // en 已有值就就地补上英文区（与切页重画所见一致，也避免恢复出一个点了没反应的按钮——
-      // 顶部 en!=null 守卫会拦住重译）；否则（LLM 调用失败）恢复按钮可再点。
-      // save 成功时按钮已被 outerHTML 替换脱离 DOM（isConnected=false），无事可做。
+      // LLM 调用失败（含截断/空译文）：en 仍为空，恢复按钮可再点。
+      // save 失败路径：en 已有值就就地补上英文区（与切页重画所见一致，也避免恢复出一个点了没反应的按钮——
+      // 顶部 hasEn 守卫会拦住重译）；save 成功时按钮已被 outerHTML 替换脱离 DOM（isConnected=false），无事可做。
       if (btn.isConnected) {
-        if (rec.en == null) { btn.disabled = false; btn.textContent = L('译 EN', 'Translate to EN') }
+        if (!hasEn(rec)) { btn.disabled = false; btn.textContent = L('译 EN', 'Translate to EN') }
         else btn.outerHTML = transHTML(rec)
       }
     }
@@ -228,7 +254,7 @@ const trIvMsg = (btn, i) => translateRec(btn, iv?.messages?.[i])
 const trSessionMsg = (btn, tid, sid, i) => translateRec(btn, target(tid)?.sessions?.find(s => s.id === sid)?.messages?.[i])
 const trExplain = (btn, id) => translateRec(btn, (S.explains || []).find(e => e.id === id))
 // 未译给按钮（stopPropagation：别触发消息气泡上的朗读），已译给中文下方的英文区
-const transHTML = (rec, onclick) => rec.en != null
+const transHTML = (rec, onclick) => hasEn(rec)
   ? `<div class="md tren">${md(rec.en)}</div>`
   : `<button class="chip" onclick="event.stopPropagation();${onclick}">${L('译 EN', 'Translate to EN')}</button>`
 
@@ -376,11 +402,26 @@ function renderLines(lines) {
     let m
     if (/^\s*```/.test(l)) {
       const fm = l.match(/^\s*```(\w*)[ \t]*(.*)$/) // ```case 标题 → 折叠块；其余信息串忽略（旧行为）
-      const code = []
-      while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i])
-      out.push(fm && fm[1] === 'case'
-        ? `<details class=caseblk><summary>案例：${inline(fm[2])}</summary>${renderLines(code)}</details>`
-        : `<pre class=code>${code.join('\n')}</pre>`)
+      if (fm && fm[1] === 'case') {
+        // #11：case 块里内嵌的 ``` 围栏按配对计数收——带语言标的（```yaml）算内层开、裸 ``` 算内层关，
+        // 深度归零后再遇到裸 ``` 才是 case 收尾；内层围栏留在内容里递归渲染成代码块，不再提前截断
+        const code = []
+        let depth = 0
+        while (++i < lines.length) {
+          const cl = lines[i]
+          if (/^\s*```/.test(cl)) {
+            const info = cl.match(/^\s*```(\w*)/)[1]
+            if (depth === 0 && !info) break // 这才是 case 的收尾围栏
+            depth += info ? 1 : -1
+          }
+          code.push(cl)
+        }
+        out.push(`<details class=caseblk><summary>案例：${inline(fm[2])}</summary>${renderLines(code)}</details>`)
+      } else {
+        const code = []
+        while (++i < lines.length && !/^\s*```/.test(lines[i])) code.push(lines[i])
+        out.push(`<pre class=code>${code.join('\n')}</pre>`)
+      }
     } else if (ITEM(l)) {
       const items = []
       while (i < lines.length && ITEM(lines[i])) { items.push(lines[i]); i++ }
@@ -408,7 +449,8 @@ const reviewHTML = (r, saving) => [[L('🎯 能否通过', '🎯 Verdict'), r.ve
 
 // 巡检时间是北京时间字符串 "2026-11-02 10:31:41"
 const today = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 10)
-// 自动写入的进度时间戳用北京时间（daily.js 按北京时间日期算跟进天数）；手动 addStage 沿用既有 UTC 写法不动
+// 自动写入的进度/标记时间戳统一用北京时间无时区写法（L2/N2 清账）：daily.js 按北京日期算提醒与跟进，
+// 手动 addStage 与自动写入同口径；explains/notes/sessions 等纯记录仍用 UTC ISO（绝对时刻，展示走 toLocaleString）
 const bjNow = () => new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).replace(' ', 'T')
 const when = s => s ? (s.startsWith(today()) ? L('今天 ', 'Today ') : s.slice(5, 11)) + s.slice(11, 16) : ''
 const safeUrl = u => /^https:\/\//.test(u || '') ? u : '#'
@@ -439,7 +481,7 @@ const home = () => {
   const iv = upcomingInterview()
   return `<h1>${L('面霸', 'Mianba')}</h1>
 <div class="tiles sm">
-  <a class="card tile" href="#/jobs"><small>${L('待看岗位', 'To review')}</small><b>${todo ?? '…'}</b></a>
+  <a class="card tile" href="#/jobs"><small>${L('待看岗位', 'To review')}</small><b>${J === false ? '—' : (todo ?? '…')}</b></a>
   <a class="card tile" href="#/jobs"><small>${L('今日新', 'New today')}</small><b>${fresh || '0'}</b></a>
   <a class="card tile" href="#/"><small>${L('已准备', 'Prepared')}</small><b>${studied}<i>/${gapsN}</i></b></a>
   <a class="card tile" href="#/"><small>${L('今明面试', 'Interviews')}</small><b class="${iv ? 'hot' : ''}">${iv || L('无', '0')}</b></a>
@@ -726,7 +768,7 @@ const sessionPage = (t, sid) => {
   const s = t.sessions.find(s => s.id === sid)
   if (!s) return targetPage(t)
   return `${back('#/t/' + t.id)}<h1>${L('复盘', 'Debrief')} · ${new Date(s.date).toLocaleString()}</h1>${reviewHTML(s.review)}
-<h2>${L('面试记录', 'Interview transcript')}</h2>${s.messages.map((m, i) => `<div class="msg ${m.role === 'assistant' ? 'assistant md' : m.role}">${m.role === 'assistant' ? md(m.content) + transHTML(m, `trSessionMsg(this, '${t.id}', '${s.id}', ${i})`) : esc(m.content)}</div>`).join('')}`
+<h2>${L('面试记录', 'Interview transcript')}</h2>${s.messages.map((m, i) => `<div class="msg ${m.role === 'assistant' ? 'assistant md' : m.role}">${m.role === 'assistant' ? md(m.content) + (noTransEN(m) ? '' : transHTML(m, `trSessionMsg(this, '${t.id}', '${s.id}', ${i})`)) : esc(m.content)}</div>`).join('')}`
 }
 
 function route() {
@@ -813,7 +855,7 @@ function analyze() {
     t.gaps = r.gaps
     t.domains = String(txt(r.domains) || '').split('\n').map(x => x.trim().replace(/^[-•\d.、]+\s*/, '')).filter(Boolean).slice(0, 6)
     S.targets.push(t)
-    if (t.jobId) { S.jobMarks ??= {}; S.jobMarks[t.jobId] = { s: 'applied', at: new Date().toISOString() } }
+    if (t.jobId) { S.jobMarks ??= {}; S.jobMarks[t.jobId] = { s: 'applied', at: bjNow() } }
     await save()
     location.hash = '#/t/' + t.id
   })
@@ -821,18 +863,24 @@ function analyze() {
 
 const tailor = id => withBusy(async () => {
   const t = target(id)
-  t.tailored = await chat(P.tailor, [{ role: 'user', content: P.material(t) }])
+  // P2-2'：简历改写+改动说明实测约 2800-3000 token，默认 2048 必截断 → 提到 8192；
+  // 截断不入库：半截简历不覆盖旧版，提示重试
+  const r = await chatFull(P.tailor, [{ role: 'user', content: P.material(t) }], { max_tokens: 8192 })
+  if (r.truncated) return alert(L('定制简历生成被截断，已保留原有版本，请重试', 'The tailored resume got truncated — the previous version is kept, please retry'))
+  t.tailored = r.content
   await save()
   route()
 })
 
 function addIntel(id) {
-  const raw = $('#intel').value.trim()
+  const raw = $('#intel')?.value.trim()
   if (!raw) return alert(L('先粘贴面经原文', 'Paste the interview-experience text first'))
   withBusy(async () => {
     const t = target(id)
-    const summary = await chat(P.intel(t), [{ role: 'user', content: raw }])
-    t.intel = t.intel ? t.intel + '\n\n' + summary : summary
+    // P2-2'：intel 是追加式累积，半截摘要一旦入库就永久污染 → 截断不并入，提示重试
+    const r = await chatFull(P.intel(t), [{ role: 'user', content: raw }])
+    if (r.truncated) return alert(L('面经提炼被截断，这段没有并入情报，请重试', 'The digest got truncated — nothing was appended to the intel, please retry'))
+    t.intel = t.intel ? t.intel + '\n\n' + r.content : r.content
     await save()
     route()
   })
@@ -849,13 +897,13 @@ function delTarget(id) {
   })
 }
 
-// 追加一条投递进度；日期框留空就记今天，备注可选
+// 追加一条投递进度；日期框留空就记今天，备注可选。时间统一 bjNow（北京无时区写法，与自动写入同口径）
 const addStage = (tid, s) => withBusy(async () => {
   const t = target(tid)
   const d = $('#stgdate')?.value
   const note = $('#stgnote')?.value.trim()
   t.stages ??= []
-  t.stages.push({ s, at: (d || new Date().toISOString().slice(0, 10)) + 'T' + new Date().toISOString().slice(11, 19), ...(note && { note }) })
+  t.stages.push({ s, at: (d || today()) + 'T' + bjNow().slice(11, 19), ...(note && { note }) })
   await save()
   route()
 })
@@ -1023,8 +1071,9 @@ ${(S.domains || []).map(d => { const ol = d.outline || []
 
 // ---------- 领域建模 ----------
 const domOf = id => S.domains?.find(x => x.id === id)
-// 知识卡的「面试常见建模题」段抽出来当题库（到下一个 ## 为止，避免混入通用陷阱）；英文写法兼容旧数据（AI 输出跟随界面语言时期生成的标题）
-const quizOf = facts => { const seg = String(facts).split(/面试常见建模题|[Mm]odeling [Qq]uestion/)[1]?.split('##')[0] || ''
+// 知识卡的「面试常见建模题」段抽出来当题库（到下一个 ## 为止，避免混入通用陷阱）；英文写法兼容旧数据
+// （AI 输出跟随界面语言时期生成的标题，常见变体：Common Modeling Questions / modeling questions）
+const quizOf = facts => { const seg = String(facts).split(/面试常见建模题|[Cc]ommon [Mm]odeling [Qq]uestions?|[Mm]odeling [Qq]uestions?/)[1]?.split('##')[0] || ''
   return seg.split('\n').map(x => x.trim()).filter(x => x.startsWith('- ')).map(x => x.slice(2)).join('\n') }
 
 function detectDomains(tid) {
@@ -1129,7 +1178,7 @@ function clearDrill(id) {
 async function markJob(id, s) {
   S.jobMarks ??= {}
   const on = S.jobMarks[id]?.s !== s
-  if (on) S.jobMarks[id] = { s, at: new Date().toISOString() }
+  if (on) S.jobMarks[id] = { s, at: bjNow() }
   else delete S.jobMarks[id]
   // 标 applied 同样是投递事实：反向同步到关联目标，仅当它还没有任何进度（stages 只追加不覆盖；取消标记不回滚）
   const t = on && s === 'applied' ? jobTarget({ id }) : null
@@ -1228,9 +1277,13 @@ function startInterview(t) {
   speak(g)
 }
 
+// #8：EN 界面的开场白本身就是英文，再挂「译 EN」是无效操作——按内容等值判定（存档的旧会话同样适用，
+// 中途从 ZH 切 EN 的会话开场白仍是中文，能对上译钮继续译）
+const noTransEN = m => langState() === 'en' && m.content === P.greeting()
+
 function renderChat() {
   $('#chat').innerHTML = iv.messages.map((m, i) =>
-    `<div class="msg ${m.role === 'assistant' ? 'assistant md' : m.role}" ${m.role === 'assistant' ? `onclick="speak(iv.messages[${i}].content)"` : ''}>${m.role === 'assistant' ? md(m.content) + transHTML(m, `trIvMsg(this, ${i})`) : esc(m.content)}</div>`).join('')
+    `<div class="msg ${m.role === 'assistant' ? 'assistant md' : m.role}" ${m.role === 'assistant' ? `onclick="speak(iv.messages[${i}].content)"` : ''}>${m.role === 'assistant' ? md(m.content) + (noTransEN(m) ? '' : transHTML(m, `trIvMsg(this, ${i})`)) : esc(m.content)}</div>`).join('')
   $('#answer').scrollIntoView({ block: 'end' })
 }
 

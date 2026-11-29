@@ -62,8 +62,8 @@ LLM_KEY=xxx node server.js   # http://127.0.0.1:8787
 
 和面霸、jobwatch 装在同一台服务器上，`ops/install.sh` 在本机运行，装到 `/opt/ops` 并写 systemd timer。配置在服务器的 `/etc/ops.env`（`BARK_KEY`、`GH_USER`、可选 `GH_TOKEN`），不进仓库。
 
-- `backup.sh`：每天 03:30 备份 `state.json` 和 `jobs.db`（用 sqlite 在线备份）到 `/root/backups/<日期>/`，保留 30 天
-- `watchdog.sh`：每 30 分钟检查一次。jobwatch 或面霸服务挂了，或者活跃时段内超过 2 小时没成功巡检一轮，就推送 Bark；同一问题最多每 3 小时提醒一次，恢复后推一条
+- `backup.sh`：每天 03:30 备份 `state.json` 和 `jobs.db`（用 sqlite 在线备份）到 `/root/backups/<日期>/`，保留 30 天；任何一步失败推 Bark（`/etc/ops.env` 里的 `BARK_KEY`，缺 key 只记日志）
+- `watchdog.sh`：每 30 分钟检查一次。jobwatch 或面霸服务挂了、活跃时段内超过 2 小时没成功巡检一轮、最新备份超过 26 小时、根分区用量超 85%、或本地探活 `/api/state` 非 200，就推送 Bark；同一问题最多每 3 小时提醒一次，恢复后推一条
 - `gitnudge.js`：每天 21:00 推送当天 GitHub 提交情况，23:00 还没提交再提醒一次。不配 `GH_TOKEN` 只统计公开仓库
-- `daily.js`：8:30 推送今天/明天的笔试面试提醒（读 state 里的投递进度）；12:30 从薄弱项轮着挑一条追问当每日一题，点开直达差距详情页
+- `daily.js`：8:30 推送今天/明天的笔试面试提醒，并跟进「已投递且整 5 天无进展」的目标（第 5/10/15…天各提醒一次，从最后一条进度的日期推算）；12:30 从薄弱项轮着挑一条追问当每日一题，点开直达差距详情页；20:30（nudge）当天还没练习就催一下
 - `install-mac.sh`：在 Mac 上运行，装一个 launchd 任务，每天 22:30 把服务器的备份拉到 `~/Backups/mianba`
