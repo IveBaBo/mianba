@@ -139,6 +139,8 @@
   .msg.user { background: var(--accent); color: #fff; margin-left: auto; }
   .msg .chip { font-size: 13px; padding: 3px 10px; margin: 6px 0 0; }
   .tren { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 14px; opacity: .8; } /* 按需译文：英文附在中文下方 */
+  .msg details.ansblk { margin: 8px 0 0; padding-top: 6px; border-top: 1px dashed var(--line); font-size: 14px; max-width: 100%; } /* 考我参考答案折叠块：挂 m.answer 持久化，不入对话流 */
+  .msg details.ansblk summary { cursor: pointer; color: var(--accent); }
   .term { border-bottom: 1px dashed var(--accent); cursor: pointer; }
   #selbar, #sheet { position: fixed; left: 50%; transform: translateX(-50%) translateY(10px); bottom: calc(74px + env(safe-area-inset-bottom));
     z-index: 18; max-width: 92%; opacity: 0; visibility: hidden; transition: opacity .18s, transform .18s, visibility .18s; }

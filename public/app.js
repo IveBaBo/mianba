@@ -258,6 +258,67 @@ const transHTML = (rec, onclick) => hasEn(rec)
   ? `<div class="md tren">${md(rec.en)}</div>`
   : `<button class="chip" onclick="event.stopPropagation();${onclick}">${L('译 EN', 'Translate to EN')}</button>`
 
+// ---------- 考我消息动作：复制 markdown 源码 / 生成参考答案 ----------
+// 复制：clipboard 优先（用户手势内同步发起），拒绝或缺失退 execCommand 临时 textarea
+// （只读防 iOS 弹键盘、移出视野防滚动跳变，用后即移），双败提示手动长按复制；
+// 成功就地反馈「已复制」短暂展示后复原（同 translateRec 不整页重画）
+async function copyText(btn, text) {
+  let ok = false
+  try { if (navigator.clipboard?.writeText) ok = await navigator.clipboard.writeText(text).then(() => true, () => false) } catch (e) {}
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.setAttribute('readonly', '')
+      ta.style.cssText = 'position:fixed;top:0;left:-9999px'
+      document.body.appendChild(ta)
+      ta.select()
+      ta.setSelectionRange?.(0, String(text).length)
+      ok = document.execCommand('copy')
+      ta.remove()
+    } catch (e) {}
+  }
+  if (ok) {
+    btn.textContent = L('已复制', 'Copied')
+    setTimeout(() => { if (btn.isConnected) btn.textContent = L('复制', 'Copy') }, 1200)
+  } else alert(L('自动复制失败，请长按消息文字手动复制', 'Automatic copy failed — long-press the message text to copy manually'))
+}
+// 数据定位同 trDrillMsg：点击时从 S 现取，切页/重载后仍指向最新消息
+const copyDrill = (btn, id, i) => { const m = domOf(id)?.chat?.[i]; if (m) copyText(btn, m.content) }
+// 参考答案挂 m.answer 持久化（m.en 同法零迁移），折叠展示；绝不入 d.chat——
+// 会污染 P.drill 的面试官上下文，且作为独立消息会被追问链当作用户已看过的事实
+const hasAns = m => m?.answer != null && String(m.answer).trim() !== ''
+const ansFold = m => `<details class=ansblk><summary>${L('参考答案', 'Reference answer')}</summary><div class="md">${md(m.answer)}</div></details>`
+const ansHTML = (m, id, i) => hasAns(m) ? ansFold(m)
+  : `<button class="chip" onclick="event.stopPropagation();answerDrill(this, '${id}', ${i})">${L('解答', 'Answer')}</button>`
+// 解答骨架同 translateRec：withBusy / 禁用变「解答中…」/ 成功就地换折叠 / 失败 finally 恢复可重点。
+// 生成档硬标准 24576/0.4/high（考我默认档 2048 必截断）；截断/空解答不入库；save 失败按 #7 惯例告知仅内存
+async function answerDrill(btn, id, i) {
+  const d = domOf(id), m = d?.chat?.[i]
+  if (!m || hasAns(m)) return
+  withBusy(async () => {
+    btn.disabled = true
+    btn.textContent = L('解答中…', 'Answering…')
+    try {
+      const r = await chatFull(P.answer(d), d.chat.slice(0, i + 1), { max_tokens: 24576, temperature: 0.4, reasoning_effort: 'high' })
+      if (r.truncated) throw new Error(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
+      if (!String(r.content ?? '').trim()) throw new Error(L('AI 返回了空解答，再试一次', 'AI returned an empty answer, try again'))
+      m.answer = r.content
+      try { await save() } catch (e) {
+        alert(L('解答已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点解答即可入库：', 'The answer was generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Answer again once stable to persist it: ') + e.message)
+      }
+      btn.outerHTML = ansFold(m)
+    } finally {
+      // LLM 失败（含截断/空解答）：answer 仍空恢复按钮可重点；save 失败已入内存：就地补折叠
+      // （成功路径按钮已被 outerHTML 替换脱离 DOM，isConnected=false 无事可做——同 translateRec finally 双分支）
+      if (btn.isConnected) {
+        if (!hasAns(m)) { btn.disabled = false; btn.textContent = L('解答', 'Answer') }
+        else btn.outerHTML = ansFold(m)
+      }
+    }
+  })
+}
+
 // ---------- Prompts ----------
 // 项目档案：从公司机器的会话历史和仓库提取的「事实卡」，AI 回答只允许引用这里的真实细节
 const projectsBlock = () => S.projects?.length
@@ -352,6 +413,19 @@ ${g.requirement}
 追问：候选人给方案后，挑其方案最薄弱处追问 2-3 层，维度从这些里选：容量估算是否算过、幂等与重复、一致性口径、失败与补偿、扩展性与单点、成本；追问要具体到数字或边界条件（如"对账延迟 1 小时会出现什么"），不要泛泛问"怎么保证一致性"。
 点评：追问完后点评——好的地方、漏洞、更优方案（业界谁这么做）。
 每次只提一个问题，不要自己给答案；候选人明显卡住时可给一次提示。
+
+<领域知识卡>
+${d.facts || '（还没有知识卡内容）'}
+</领域知识卡>${projectsBlock()}`,
+  answer: d => `你是资深架构师，为候选人写「${d.name}」领域建模题的参考答案。中文。
+
+对话记录里最近讨论的是一道系统建模题及候选人的作答与追问。针对最近讨论的那道题写一份参考答案（不是逐条点评或回复对话）：
+- 一句话点题：这道题在考什么、面试官想听到什么
+- 方案骨架：总体架构、核心模块与主链路流程，一步步说清
+- 关键量级估算：按题干给的数字算容量/存储/带宽/延迟，展示推算过程
+- 取舍与业界参照：主要设计决策的备选项与代价，点名业界公开方案（只用公开事实，不编造数字）
+- 候选人项目档案有相关实践时可以引用，引用时标注「候选人实践：<对照说明>」；档案里没有的不标、不编造
+1500-3000 字，在手机上读：标题不超过两级、段落短。
 
 <领域知识卡>
 ${d.facts || '（还没有知识卡内容）'}
@@ -519,7 +593,7 @@ ${d.outline ? d.outline.map((x, i) => `<a class="row more" href="#/ds/${d.id}/${
 <button onclick="genDomainCard('${d.id}')">${d.facts ? L('重新生成知识卡', 'Regenerate knowledge card') : L('生成知识卡', 'Generate knowledge card')}</button>
 <details><summary>${L('编辑', 'Edit')}</summary><textarea id=dfacts rows=16>${esc(d.facts || '')}</textarea><button onclick="saveDomainFacts('${d.id}')">${L('保存', 'Save')}</button></details></details>
 <h2>${L('考我', 'Quiz me')} <small>${L('AI 出建模题，答完追问再点评', 'AI poses a design question, follows up, then critiques')}</small>${d.chat?.length ? `<button class="link danger" onclick="clearDrill('${d.id}')">${L('清空对话', 'Clear chat')}</button>` : ''}</h2>
-<div id=chat>${(d.chat || []).map((m, i) => m.role === 'user' ? `<div class="msg user">${esc(m.content)}</div>` : `<div class="msg assistant md">${md(m.content)}${transHTML(m, `trDrillMsg(this, '${d.id}', ${i})`)}</div>`).join('') || `<small>${L('点「出一道建模题」开始', 'Tap "Give me a question" to start')}</small>`}</div>
+<div id=chat>${(d.chat || []).map((m, i) => m.role === 'user' ? `<div class="msg user">${esc(m.content)}</div>` : `<div class="msg assistant md">${md(m.content)}${transHTML(m, `trDrillMsg(this, '${d.id}', ${i})`)}<button class="chip" onclick="event.stopPropagation();copyDrill(this, '${d.id}', ${i})">${L('复制', 'Copy')}</button>${ansHTML(m, d.id, i)}</div>`).join('') || `<small>${L('点「出一道建模题」开始', 'Tap "Give me a question" to start')}</small>`}</div>
 <div class=composer>
 <div class=chips><button class=chip onclick="askDrill('${d.id}', '${L('出一道建模题', 'Give me a question')}')">${L('出一道建模题', 'Give me a question')}</button><button class=chip onclick="askDrill('${d.id}', '${L('换一道更难或更偏工程落地的', 'A harder or more engineering-heavy one')}')">${L('换一道难的', 'A harder one')}</button></div>
 <div class=bar><textarea id=answer rows=1 placeholder="${esc(L('答它出的题，或直接描述你的方案让它点评', 'Answer its question, or describe your design for critique'))}" oninput="grow(this)"></textarea><button class=primary onclick="askDrillSend('${d.id}')">${L('发送', 'Send')}</button></div>
