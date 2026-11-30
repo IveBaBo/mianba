@@ -14,7 +14,8 @@ const STATE = path.join(DATA, 'state.json')
 const PREV = [0, 1, 2].map(n => path.join(DATA, `state.prev${n + 1}.json`)) // PUT 前滚动备份的三代链，误写可手工恢复
 const PUBLIC = path.join(__dirname, 'public')
 const XUEXI = process.env.XUEXI_DIR || '/opt/xuexi' // xl 课程库镜像目录，不存在时该路径返回 404
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' }
+const CODEMAP = process.env.CODEMAP_DIR || path.join(DATA, 'codemap') // 代码档案 digest 目录（Phase 0 产物），本地开发无此目录时 /api/codemap 一律 404
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
 fs.mkdirSync(DATA, { recursive: true })
 
@@ -142,6 +143,18 @@ http.createServer(async (req, res) => {
     }
     if (pathname === '/api/chat' && req.method === 'POST') {
       return send(req, res, 200, await chat(await readBody(req)))
+    }
+    // 代码档案 digest 只读路由（2026-11-30-05）：只放行 .md/.json；防穿越照 /xuexi 写法
+    // （decode 后 normalize 再剥掉打头的 ../ 组，join 回来必须仍以 CODEMAP 开头）；目录列表不开——
+    // codemanifest.json 本身就是文件清单。digest 永不进 state、永不进 git（data/ 已双排除），
+    // 合规反转 = 删掉 CODEMAP 目录即整体下线（kill switch）。
+    if (pathname === '/api/codemap' || pathname.startsWith('/api/codemap/')) {
+      let rel = ''
+      try { rel = decodeURIComponent(pathname.replace(/^\/api\/codemap\/?/, '')) } catch (e) {}
+      const cf = rel ? path.join(CODEMAP, path.normalize(rel).replace(/^(\.\.[/\\])+/, '')) : ''
+      if (cf && cf.startsWith(CODEMAP) && ['.md', '.json'].includes(path.extname(cf)) && fs.existsSync(cf) && fs.statSync(cf).isFile())
+        return send(req, res, 200, fs.readFileSync(cf), TYPES[path.extname(cf)])
+      return send(req, res, 404, 'not found', 'text/plain')
     }
     // xl 课程库镜像：文件名含中文和空格，浏览器会百分号编码，要 decode 后再映射文件
     if (pathname === '/xuexi' || pathname.startsWith('/xuexi/')) {

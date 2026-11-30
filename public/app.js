@@ -359,7 +359,7 @@ async function answerDrill(btn, id, i) {
     btn.disabled = true
     btn.textContent = L('解答中…', 'Answering…')
     try {
-      const r = await chatFull(P.answer(d), d.chat.slice(0, i + 1), { max_tokens: 24576, temperature: 0.4, reasoning_effort: 'high' })
+      const r = await chatFull(P.answer(d, await codeBlock(d.name)), d.chat.slice(0, i + 1), { max_tokens: 24576, temperature: 0.4, reasoning_effort: 'high' })
       if (r.truncated) throw new Error(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
       if (!String(r.content ?? '').trim()) throw new Error(L('AI 返回了空解答，再试一次', 'AI returned an empty answer, try again'))
       m.answer = r.content
@@ -383,6 +383,52 @@ async function answerDrill(btn, id, i) {
 const projectsBlock = () => S.projects?.length
   ? `\n\n<项目档案（候选人的真实项目细节，回答时优先引用，档案里没有的数字不要编造）>\n${S.projects.map(p => `【${p.name}】\n${p.facts}`).join('\n\n')}\n</项目档案>`
   : ''
+
+// ---------- 代码档案（codemap digest）：结构化摘要按需组装，只进 prompt，不进 state 不进 localStorage ----------
+// 隐私层 A：digest 只有服务职责/类清单/枚举名/DDL 摘编，无代码原文；服务器静态目录经
+// /api/codemap 只读路由下发。懒加载 + 内存缓存（cm）；fetch 失败 / 无 codemap / 开关关闭
+// 一律静默返回空串——「考我」离线行为与接入前完全一致（等同现状不炸）。
+const cmOn = () => (localStorage.getItem('mianba.codemap') ?? 'on') === 'on' // 「结合真实系统出题」开关，默认开
+const setCm = on => { localStorage.setItem('mianba.codemap', on ? 'on' : 'off'); route() }
+let cm = null // null=未加载（下次调用再试）；加载成功后 { map, suite, mani, commit, cards }
+let CM_BUDGET = 8000 // codeBlock 总输出硬上限（字符）：套件节选 1.5K + 服务卡各 1.2K 常态约 6.5K，这是兜底闸
+const cmText = (p, timeout = 30_000) => { // md 是纯文本不走 api()（它只解析 JSON）；超时防护同式
+  const sig = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(timeout) : undefined
+  return fetch('/api/codemap/' + p, sig ? { signal: sig } : {}).then(r => { if (!r.ok) throw new Error(`codemap ${p} ${r.status}`); return r.text() })
+}
+const cmLoad = async () => {
+  if (cm) return cm
+  const [map, suite, mani] = await Promise.all([
+    api('/api/codemap/domain-map.json'),
+    cmText('suite-card.md'),
+    api('/api/codemap/codemanifest.json'),
+  ])
+  cm = { map: (map && map.services) || {}, suite: String(suite || ''), mani: mani || {}, commit: String(mani?.suite_commit || ''), cards: {} }
+  return cm
+}
+// 领域名 → 服务卡：关键词与领域名互为包含（各≥2 字）算一次命中；按命中数排序取前 4（card 为 null 的排除项跳过）
+const cmMatch = name => Object.entries(cm.map)
+  .map(([svc, v]) => ({ svc, v, hits: (v?.keywords || []).filter(k => k.length >= 2 && (name.includes(k) || k.includes(name))).length }))
+  .filter(x => x.hits > 0 && x.v?.card)
+  .sort((a, b) => b.hits - a.hits || a.svc.localeCompare(b.svc))
+  .slice(0, 4)
+const cmClip = (s, n) => String(s).length > n ? String(s).slice(0, n) + '…（截断）' : String(s)
+// codeBlock(domainName)：仿 projectsBlock 的素材段。套件卡恒注（节选 ≤1.5K）+ 命中服务卡 2-4 张（各 ≤1.2K），
+// 来源标注 suite_commit 短哈希；总输出超 CM_BUDGET 截断并标注。
+const codeBlock = async name => {
+  if (!cmOn()) return ''
+  try {
+    await cmLoad()
+    const parts = [`<项目代码档案（结构化摘要，suite_commit ${cm.commit.slice(0, 8) || '?'}）>\n## 套件技术栈与约束（节选）\n${cmClip(cm.suite, 1500)}`]
+    for (const { svc, v } of cmMatch(String(name || ''))) {
+      if (!cm.cards[svc]) cm.cards[svc] = await cmText(v.card).catch(() => '') // 单卡拉不到：跳过这张，不炸整段
+      if (cm.cards[svc]) parts.push(`## 服务卡：${svc}（${v.module}）\n${cmClip(cm.cards[svc], 1200)}`)
+    }
+    let text = parts.join('\n\n') + '\n</项目代码档案>'
+    if (text.length > CM_BUDGET) text = text.slice(0, CM_BUDGET) + `\n…（已达 ${CM_BUDGET} 字符预算上限，截断）\n</项目代码档案>`
+    return '\n\n' + text
+  } catch (e) { return '' } // 离线 / 无 codemap / 中途断网：静默降级为空段
+}
 const P = {
   material: t => `<候选人简历>\n${S.resume}\n</候选人简历>\n\n<岗位JD>\n${t.jd}\n</岗位JD>\n${projectsBlock()}`,
   gaps: `你是资深技术面试官。对照 JD 和候选人简历，拆出 JD 的 5-10 条核心要求，逐条判断简历能否证明。
@@ -466,17 +512,21 @@ ${g.requirement}
 
 ## 面试常见建模题
 5 道，每行以「- 」开头，一行一道；每道题干必须带业务场景 + 至少一个量级或约束（例："日订单 500 万、T+1 对账，怎么设计对账系统？"），不要只写名词式题目。`,
-  drill: d => `你是资深架构师面试官，考察候选人「${d.name}」领域的系统建模能力。中文。
+  drill: (d, code = '') => `你是资深架构师面试官，考察候选人「${d.name}」领域的系统建模能力。中文。
 
-出题：参考下面的知识卡出题（不要与对话里出过的重复），题干必须是一段真实感的业务场景：业务背景 1-2 句 + 明确量级（用户量/日单量/数据量/延迟要求至少一项）+ 2-3 个约束条件 + 一句"你会怎么设计"。
-追问：候选人给方案后，挑其方案最薄弱处追问 2-3 层，维度从这些里选：容量估算是否算过、幂等与重复、一致性口径、失败与补偿、扩展性与单点、成本；追问要具体到数字或边界条件（如"对账延迟 1 小时会出现什么"），不要泛泛问"怎么保证一致性"。
-点评：追问完后点评——好的地方、漏洞、更优方案（业界谁这么做）。
+出题：参考下面的知识卡出题（不要与对话里出过的重复），题干必须是一段真实感的业务场景：业务背景 1-2 句 + 明确量级（用户量/日单量/数据量/延迟要求至少一项）+ 2-3 个约束条件 + 一句"你会怎么设计"。下方有<项目代码档案>时题干背景可「以真实系统为背景」，数字必须取自代码档案或显式标注假设。
+追问：候选人给方案后，挑其方案最薄弱处追问 2-3 层，维度从这些里选：容量估算是否算过、幂等与重复、一致性口径、失败与补偿、扩展性与单点、成本；追问要具体到数字或边界条件（如"对账延迟 1 小时会出现什么"），不要泛泛问"怎么保证一致性"。有<项目代码档案>时用档案里的真实边界追问（真实表结构下的索引/锁、真实状态机的并发窗口、真实量级容量推算）。
+点评：追问完后点评，按批判性四步走：
+1) 现状还原：一句话说清现状设计与业务/历史约束；识别「约束内的合理妥协」（如 JDK 1.8 是授权边界而非技术债、BST 老服务不引公共包是历史分野）——这类不得判为不合理，不得建议「升级解决」
+2) 不合理指认：从事故风险/性能/一致性/可维护性四维指认真不合理处，每处引用档案中的具体事实作证据，不许空泛
+3) 优化建议：每处给「业界谁这么做+迁移路径+代价」三件套，禁止无代价的空建议
+4) 面试话术：30 秒口述版+匿名化表述（说「我参与的一个充电租赁系统」，不报内部服务名/表名）
 每次只提一个问题，不要自己给答案；候选人明显卡住时可给一次提示。
 
 <领域知识卡>
 ${d.facts || '（还没有知识卡内容）'}
-</领域知识卡>${projectsBlock()}`,
-  answer: d => `你是资深架构师，为候选人写「${d.name}」领域建模题的参考答案。中文。
+</领域知识卡>${projectsBlock()}${code}`,
+  answer: (d, code = '') => `你是资深架构师，为候选人写「${d.name}」领域建模题的参考答案。中文。
 
 对话记录里最近讨论的是一道系统建模题及候选人的作答与追问。针对最近讨论的那道题写一份参考答案（不是逐条点评或回复对话）：
 - 一句话点题：这道题在考什么、面试官想听到什么
@@ -484,11 +534,13 @@ ${d.facts || '（还没有知识卡内容）'}
 - 关键量级估算：按题干给的数字算容量/存储/带宽/延迟，展示推算过程
 - 取舍与业界参照：主要设计决策的备选项与代价，点名业界公开方案（只用公开事实，不编造数字）
 - 候选人项目档案有相关实践时可以引用，引用时标注「候选人实践：<对照说明>」；档案里没有的不标、不编造
+有<项目代码档案>时，以上各段引用代码档案里的具体事实补强数字，档案里没有的数字不要编造。
+固定以「## 现状批判与优化」一段收尾：对照<项目代码档案>指出该真实系统的非最优处（先识别约束内的合理妥协——授权边界、历史分野不算技术债），逐处给优化建议，并给「面试官问你会怎么改进」的回答骨架（匿名化表述：说「我参与的一个充电租赁系统」，不报内部服务名/表名）；没有代码档案时这一段对照候选人自己的方案来写。
 1500-3000 字，在手机上读：标题不超过两级、段落短。
 
 <领域知识卡>
 ${d.facts || '（还没有知识卡内容）'}
-</领域知识卡>${projectsBlock()}`,
+</领域知识卡>${projectsBlock()}${code}`,
   // 划词讲解快速档（收进 P：讲解曾是最后一个内联 prompt 孤儿）——150-400 字三段式+面试视角带量级+不编造
   explain: `你是资深架构师和面试辅导。候选人阅读材料时划词查一个概念，给快速讲解。中文，150-400 字，纯段落（不用标题不用列表），结构：
 先一句定义：它是什么、解决什么问题；
@@ -679,7 +731,7 @@ ${d.outline ? d.outline.map((x, i) => `<a class="row more" href="#/ds/${d.id}/${
 <details><summary>${L('快速概览（单页知识卡）', 'Quick overview (one-page knowledge card)')}</summary><div class="card md">${d.facts ? md(d.facts) : `<small>${L('还没有', 'Nothing yet')}</small>`}</div>
 <button onclick="genDomainCard('${d.id}')">${d.facts ? L('重新生成知识卡', 'Regenerate knowledge card') : L('生成知识卡', 'Generate knowledge card')}</button>
 <details><summary>${L('编辑', 'Edit')}</summary><textarea id=dfacts rows=16>${esc(d.facts || '')}</textarea><button onclick="saveDomainFacts('${d.id}')">${L('保存', 'Save')}</button></details></details>
-<h2>${L('考我', 'Quiz me')} <small>${L('AI 出建模题，答完追问再点评', 'AI poses a design question, follows up, then critiques')}</small>${d.chat?.length ? `<button class="link danger" onclick="clearDrill('${d.id}')">${L('清空对话', 'Clear chat')}</button>` : ''}</h2>
+<h2>${L('考我', 'Quiz me')} <small>${L('AI 出建模题，答完追问再点评', 'AI poses a design question, follows up, then critiques')}</small>${d.chat?.length ? `<button class="link danger" onclick="clearDrill('${d.id}')">${L('清空对话', 'Clear chat')}</button>` : ''}<button class="link" onclick="setCm(!cmOn())">${cmOn() ? L('结合真实系统出题：开', 'Real-system grounding: on') : L('结合真实系统出题：关', 'Real-system grounding: off')}</button></h2>
 <div id=chat>${(d.chat || []).map((m, i) => m.role === 'user' ? `<div class="msg user">${esc(m.content)}</div>` : `<div class="msg assistant md">${md(m.content)}${transHTML(m, `trDrillMsg(this, '${d.id}', ${i})`)}<button class="chip" onclick="event.stopPropagation();copyDrill(this, '${d.id}', ${i})">${L('复制', 'Copy')}</button>${ansHTML(m, d.id, i)}</div>`).join('') || `<small>${L('点「出一道建模题」开始', 'Tap "Give me a question" to start')}</small>`}</div>
 <div class=composer>
 <div class=chips><button class=chip onclick="askDrill('${d.id}', '${L('出一道建模题', 'Give me a question')}')">${L('出一道建模题', 'Give me a question')}</button><button class=chip onclick="askDrill('${d.id}', '${L('换一道更难或更偏工程落地的', 'A harder or more engineering-heavy one')}')">${L('换一道难的', 'A harder one')}</button></div>
@@ -758,6 +810,7 @@ const mePage = () => `<h1>${L('我的', 'Me')}</h1>
 <a class="row more" href="#/resume">📄 ${L('我的简历', 'My resume')}<small>${S.resume ? L(`已录入 ${S.resume.length} 字`, `${S.resume.length} chars saved`) : L('还没添加', 'Not added yet')}</small></a>
 <a class="row more" href="#/projects">📦 ${L('项目档案', 'Project profiles')}<small>${L(`${S.projects?.length || 0} 个 · AI 回答会引用的真实项目细节`, `${S.projects?.length || 0} cards · real project details the AI cites in answers`)}</small></a>
 <a class="row more" href="#/market">📈 ${L('行情', 'Market')}<small>${L('薪资分布、技能要求 TOP、区域行情', 'Salary distribution, top skills, areas')}</small></a>
+<a class="row more" href="#/codemap">🗺 ${L('代码档案', 'Code archive')}<small>${L('真实系统结构化摘要 · 「考我」结合它出题与批判', 'Structured summaries of the real system · grounds "Quiz me" questions and critiques')}</small></a>
 <a class="row more" href="#/notes">📒 ${L('概念笔记', 'Concept notes')}<small>${L(`${S.notes?.length || 0} 条 · 阅读时划词收藏的概念`, `${S.notes?.length || 0} saved · terms collected while reading`)}</small></a>
 <a class="row more" href="#/history">📖 ${L('讲解历史', 'Explanations')}<small>${L(`${S.explains?.length || 0} 条 · 划词「讲解」过的都记着`, `${S.explains?.length || 0} records · every "Explain" tap is logged`)}</small></a>`
 
@@ -765,6 +818,41 @@ const resumePage = () => `${back('#/')}<h1>${L('我的简历', 'My resume')}</h1
 <label class=btn>${L('导入 PDF', 'Import PDF')}<input type=file accept=application/pdf hidden onchange="importPDF(this.files[0])"></label>
 <textarea id=resume rows=20 placeholder="${esc(L('粘贴简历文字，或导入 PDF', 'Paste resume text, or import a PDF'))}">${esc(S.resume)}</textarea>
 <button class=primary onclick="saveResume()">${L('保存', 'Save')}</button>`
+
+// ---------- 代码档案只读页（#/codemap）：manifest 新鲜度 + 按模块分组的服务卡清单，展开预览走既有 md 管线 ----------
+const codemapPage = () => {
+  cmView() // 异步填充 #cmbody：骨架先出，数据到了再画（jobsPage 的 renderJobs 同款两段式）
+  return `${back('#/')}<h1>${L('代码档案', 'Code archive')}</h1><div id=cmbody>${loading()}</div>`
+}
+async function cmView() {
+  const el = () => document.querySelector('#cmbody')
+  try {
+    await cmLoad()
+    const man = cm.mani, st = man.stats || {}
+    const svcN = Object.values(cm.map).filter(v => v?.card).length
+    const enumN = st.total_enums ?? '—'
+    const ddlT = Object.values(st.ddl || {}).reduce((a, x) => a + (x?.tables || 0), 0)
+    const groups = {} // 服务卡按 domain-map 的模块标签分组（card 为 null 的排除项不列）
+    for (const [svc, v] of Object.entries(cm.map)) if (v?.card) (groups[v.module || L('其他', 'Other')] ??= []).push([svc, v])
+    if (el()) el().innerHTML = `<div class=card><small>${L('结构化摘要（隐私层 A）：只含服务职责、类与枚举清单、DDL 摘编，无代码原文；删除服务器上的 codemap 目录即整体下线', 'Structured summaries (privacy tier A): service duties, class & enum inventories, DDL digests only — no source code; delete the codemap directory on the server to take it fully offline')}</small>
+<div class=meta><span class=pill>${L('套件', 'Suite')}: power</span><span class=pill>suite_commit ${esc(cm.commit.slice(0, 8) || '?')}</span><span class=pill>${L('生成于', 'generated')} ${esc(man.generated_at || '?')}</span><span class=pill>${L(`服务卡 ${svcN} 张`, `${svcN} cards`)}</span><span class=pill>${L(`枚举 ${enumN}`, `${enumN} enums`)}</span><span class=pill>${L(`DDL 表 ${ddlT}`, `${ddlT} DDL tables`)}</span></div></div>
+${Object.entries(groups).map(([g, list]) => `<h2>${esc(g)} <small>${L(`${list.length} 张`, `${list.length} cards`)}</small></h2>${list.map(([svc, v]) => `<details class=card ontoggle="cmCardToggle(this, '${esc(svc)}')"><summary><b>${esc(svc)}</b><small>${esc((v.keywords || []).join('、'))}</small></summary><div class="md cmmark">${loading()}</div></details>`).join('')}`).join('')}`
+  } catch (e) {
+    if (el()) el().innerHTML = `<div class=card><small>${L('代码档案不可用（服务器未部署 codemap 或网络不通）。「考我」自动退回通用出题，其余功能不受影响。', 'Code archive unavailable (codemap not deployed on the server, or offline). "Quiz me" falls back to generic questions; everything else is unaffected.')}</small></div>`
+  }
+}
+// 展开单卡按需拉取渲染（jdToggle 同款懒加载）；卡片文本进 cm.cards 内存缓存，codeBlock 命中同卡时直接复用
+async function cmCardToggle(d, svc) {
+  if (!d.open) return
+  const body = d.querySelector('.cmmark')
+  if (!body) return
+  try {
+    if (!cm) await cmLoad()
+    const v = cm.map[svc]
+    if (!cm.cards[svc] && v?.card) cm.cards[svc] = await cmText(v.card).catch(() => '')
+    body.innerHTML = cm.cards[svc] ? md(cm.cards[svc]) : `<small>${L('这张卡拉不到', 'Could not load this card')}</small>`
+  } catch (e) { body.innerHTML = `<small>${esc(e.message)}</small>` }
+}
 
 const jdFallback = () => L('（职位描述还没抓到：打开 BOSS 岗位详情，把完整职位描述粘贴到这里替换这一行，分析会准得多）', '(No JD captured yet: open the job on BOSS and paste the full description here to replace this line — the analysis will be far more accurate)')
 // 第三参 body 用于按需加载期间往同一骨架里填「正在加载/加载失败」占位，不传就取 jd 或缺省提示
@@ -945,6 +1033,7 @@ function route() {
     : page === 'projects' ? projectsPage()
     : page === 'p' ? projectPage(id)
     : page === 'me' ? mePage()
+    : page === 'codemap' ? codemapPage()
     : page === 'notes' ? notesPage()
     : page === 'nr' ? noteReviewPage(id)
     : page === 'history' ? historyPage()
@@ -973,7 +1062,7 @@ function route() {
   }
   const tab = /^#\/(jobs|market)/.test(location.hash) ? 'jobs'
     : /^#\/(practice|domains|d\/)/.test(location.hash) ? 'practice'
-    : /^#\/(me|resume|projects|p\/)/.test(location.hash) ? 'me' : 'home'
+    : /^#\/(me|resume|projects|p\/|codemap)/.test(location.hash) ? 'me' : 'home'
   document.body.classList.toggle('notabs', /^#\/i\//.test(location.hash))
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === tab))
   scrollTo(0, 0)
@@ -1324,7 +1413,8 @@ function askDrill(id, text) {
   withBusy(async () => {
     const d = domOf(id)
     const messages = [...(d.chat || []), { role: 'user', content: text }]
-    const reply = await chat(P.drill(d), messages)
+    // codeBlock 在 withBusy 内 await：开关关闭/无 codemap 返回空串，prompt 形状不变
+    const reply = await chat(P.drill(d, await codeBlock(d.name)), messages)
     domOf(id).chat = [...messages, { role: 'assistant', content: reply }]
     await save()
     route()
