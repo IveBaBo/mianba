@@ -45,20 +45,43 @@ document.addEventListener('selectionchange', () => {
     const t = sel?.toString().trim()
     const ok = t && t.length >= 3 && t.length <= 80 && sel.anchorNode?.parentElement?.closest?.('.md, .card')
     bar.classList.toggle('show', !!ok)
-    if (ok) selInfo = { term: t, src: (document.querySelector('h1')?.textContent || '').replace(/^\d+\. /, '').trim() }
+    if (ok) selInfo = { term: t, src: (document.querySelector('h1')?.textContent || '').replace(/^\d+\. /, '').trim(), ctx: ctxOfSel(sel, t) }
   }, 250)
 })
 
-function termExplain(el) { explainTerm(el.textContent.trim()) }
+// 划词上下文（plan-2026-11-30-01 §3.3）：选区锚点所在段落（[[术语]] 则取 span 父元素）的文本，
+// 词前后各约 150 字、总 ≤300 字——讲解从「通用释义」变「就着你正在读的这段话讲」。
+// 任何取不到（跨节点、表格杂讯、老浏览器缺 API）都静默置空：采集失败绝不能炸掉划词主流程
+const ctxAround = (block, term) => {
+  const text = String(block?.textContent ?? '').replace(/\s+/g, ' ').trim()
+  if (!text) return ''
+  const at = text.indexOf(term)
+  return at < 0 ? text.slice(0, 300)
+    : text.slice(Math.max(0, at - 150), Math.min(text.length, at + String(term).length + 150)).slice(0, 300)
+}
+const ctxOfSel = (sel, term) => {
+  try {
+    const n = sel?.anchorNode
+    const el = n?.nodeType === 3 ? n.parentElement : n // 文本节点取父元素，元素节点取自身
+    return ctxAround(el?.closest?.('p, li, td, th, blockquote, div') || el?.closest?.('.md, .card'), term) // 锚点所在最小块，兜底阅读区
+  } catch { return '' }
+}
+const elCtx = el => {
+  try { return ctxAround(el?.parentElement, el?.textContent?.trim()) } catch { return '' }
+}
 
-function explainTerm(term, src) {
+function termExplain(el) { explainTerm(el.textContent.trim(), undefined, elCtx(el)) }
+
+function explainTerm(term, src, ctx) {
   withBusy(async () => {
     const from = src || selInfo?.src || L('阅读中', 'Reading')
-    const explain = await chat(`你是资深架构师和面试辅导。用 2-4 句话通俗讲解给出的概念，候选人系统档案里有对应实践就对照着讲；最后单独一行「面试视角：」给一句最关键的要点，尽量带一个量级参照。简洁，中文。`,
-      [{ role: 'user', content: `${L('概念', 'Concept')}: ${term}\n${L('来源', 'Source')}: ${from}${projectsBlock()}` }])
-    // 每次讲解都入历史（同一个词重复讲也各记一条，靠时间区分）；sheet 直接展示这份记录，译文也挂在它上面
+    const explain = await chat(P.explain,
+      [{ role: 'user', content: `${L('概念', 'Concept')}: ${term}\n${L('来源', 'Source')}: ${from}\n${L('划词上下文', 'Selection context')}:\n${ctx || L('（无）', '(none)')}${projectsBlock()}` }],
+      { max_tokens: 4096, temperature: 0.4 }) // 快速档：目标 ≤400 字，low 默认档不动；4096 上限零成本保险，截断仍走 chat() alert
+    // 每次讲解都入历史（同一个词重复讲也各记一条，靠时间区分）；sheet 直接展示这份记录，译文也挂在它上面；
+    // ctx 随 rec 落库（老记录无此字段按「无上下文」处理，零迁移）
     S.explains ??= []
-    const rec = { id: crypto.randomUUID(), term, explain, src: from, at: new Date().toISOString() }
+    const rec = { id: crypto.randomUUID(), term, explain, src: from, ctx: ctx || '', at: new Date().toISOString() }
     S.explains.push(rec)
     showSheet(rec)
     await save()
@@ -72,7 +95,7 @@ function showSheet(rec) {
   if (!sheetPin) resetSheetPos() // #3：未 pin 时新讲解回默认底部位置；pin 期间保持用户摆的位置
   sh.innerHTML = `<div class="card md"><div class=shead id=shead><span class=shandle><b>${esc(rec.term)}</b> <small style="display:inline">${esc(rec.src)}</small></span><button class="chip ${sheetPin ? 'on' : ''}" onclick="togglePin()">📌</button></div>${md(rec.explain)}
 ${hasEn(rec) ? `<div class="md tren">${md(rec.en)}</div>` : transHTML(rec, `trExplain(this, '${rec.id}')`)}
-<div class=chips><button class="chip on" onclick="noteTerm(${esc(JSON.stringify(rec.term))}, '', ${esc(JSON.stringify(rec.src))})">${L('📒 记到笔记', '📒 Save to notes')}</button><button class="chip" onclick="location.hash='#/history'">${L('🕘 历史', '🕘 History')}</button><button class="chip" onclick="hideSheet()">${L('收起', 'Dismiss')}</button></div></div>`
+<div class=chips>${deepHTML(rec)}<button class="chip on" onclick="noteTerm(${esc(JSON.stringify(rec.term))}, ${esc(JSON.stringify(rec.deep || rec.explain || ''))}, ${esc(JSON.stringify(rec.src))})">${L('📒 记到笔记', '📒 Save to notes')}</button><button class="chip" onclick="location.hash='#/history'">${L('🕘 历史', '🕘 History')}</button><button class="chip" onclick="hideSheet()">${L('收起', 'Dismiss')}</button></div></div>`
   sh.classList.add('show')
   bindSheetDrag()
 }
@@ -120,6 +143,42 @@ function bindSheetDrag() {
     carrier.addEventListener('pointerup', up, { signal: ctl.signal })
     carrier.addEventListener('pointercancel', up, { signal: ctl.signal })
     if (carrier === h) h.addEventListener('lostpointercapture', up, { signal: ctl.signal })
+  })
+}
+
+// ---------- 深度讲解：挂 rec.deep 持久化（m.answer 同法零迁移），译 EN 仍译快速档（决策 3） ----------
+// 骨架照 answerDrill：withBusy / 禁用变「深度讲解中…约 1-3 分钟」/ 成功就地 outerHTML 换 deepFold(rec, open=true)
+// ——刚等了 1-3 分钟，再给个收起的折叠是惩罚；复看与历史页重渲染默认收起 / 失败 finally 恢复可重点 /
+// save 失败 #7 惯例告知仅内存。就地替换不重画 showSheet：pin 位置、拖动坐标、滚动全不动
+const hasDeep = rec => rec?.deep != null && String(rec.deep).trim() !== ''
+const deepFold = (rec, open) => `<details class=deepblk${open ? ' open' : ''}><summary>${L('深度讲解', 'Deep dive')}</summary><div class="md">${md(rec.deep)}</div></details>`
+const deepHTML = rec => hasDeep(rec) ? deepFold(rec, false)
+  : `<button class="chip" onclick="deepExplain(this, '${rec.id}')">${L('深度讲解', 'Deep dive')}</button>`
+async function deepExplain(btn, id) {
+  const rec = (S.explains || []).find(e => e.id === id)
+  if (!rec || hasDeep(rec)) return
+  withBusy(async () => {
+    btn.disabled = true
+    btn.textContent = L('深度讲解中…约 1-3 分钟', 'Deep dive running… about 1-3 min')
+    try {
+      const r = await chatFull(P.deepExplain,
+        [{ role: 'user', content: `${L('概念', 'Concept')}: ${rec.term}\n${L('来源', 'Source')}: ${rec.src || ''}\n${L('划词上下文', 'Selection context')}:\n${rec.ctx || L('（无）', '(none)')}${projectsBlock()}` }],
+        { max_tokens: 24576, temperature: 0.4, reasoning_effort: 'high' }) // 生成档硬标准：与解答同档（24576=server 应用封顶）
+      if (r.truncated) throw new Error(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
+      if (!String(r.content ?? '').trim()) throw new Error(L('AI 返回了空讲解，再试一次', 'AI returned an empty explanation, try again'))
+      rec.deep = r.content
+      try { await save() } catch (e) {
+        alert(L('深度讲解已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点深度讲解即可入库：', 'The deep dive was generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Deep dive again once stable to persist it: ') + e.message)
+      }
+      btn.outerHTML = deepFold(rec, true)
+    } finally {
+      // LLM 失败（含截断/空讲解）：deep 仍空，恢复按钮可重点；save 失败已入内存：就地补展开的折叠。
+      // 成功路径按钮已被 outerHTML 替换脱离 DOM（isConnected=false）无事可做——同 translateRec/answerDrill finally 双分支
+      if (btn.isConnected) {
+        if (!hasDeep(rec)) { btn.disabled = false; btn.textContent = L('深度讲解', 'Deep dive') }
+        else btn.outerHTML = deepFold(rec, true)
+      }
+    }
   })
 }
 
@@ -430,6 +489,34 @@ ${d.facts || '（还没有知识卡内容）'}
 <领域知识卡>
 ${d.facts || '（还没有知识卡内容）'}
 </领域知识卡>${projectsBlock()}`,
+  // 划词讲解快速档（收进 P：讲解曾是最后一个内联 prompt 孤儿）——150-400 字三段式+面试视角带量级+不编造
+  explain: `你是资深架构师和面试辅导。候选人阅读材料时划词查一个概念，给快速讲解。中文，150-400 字，纯段落（不用标题不用列表），结构：
+先一句定义：它是什么、解决什么问题；
+再两三句机制：怎么起作用——主链路、关键组件或关键参数，至少给一个量级数字或一处具体机制细节，不要"高性能""可靠"这类空话；
+候选人项目档案里有对应实践就用一句话对照着讲，档案里没有就不提、不编造；
+最后单独一行「面试视角：」给一句最关键的考点，必须带一个量级参照。`,
+  // 划词讲解深度档：六段标题一字不差（renderLines 按 ### 统一分节），case 折叠/↩ 项目标注/[[术语]] 1-3 个
+  deepExplain: `你是资深架构师和资深技术面试辅导。候选人划词查的概念已在 user 消息里给出，写一份讲透的深度讲解——不是百科词条，是面试备战弹药。中文，800-1600 字，纯 markdown，标题只用 ### 与 ####（页面统一分节），段落短、手机可读，信息密度优先。固定六段，标题一字不差：
+
+### 是什么
+一段话定义：解决什么问题、为什么需要它；给一个贴切的类比。
+
+### 原理与机制
+它怎么起作用：核心机制、主链路或关键组件，2-4 个要点；有伪代码/配置级细节就放一处进「\`\`\`case 标题」折叠块（5-15 行）。
+
+### 量级与数字
+典型容量、延迟、成本、数据规模，至少 3 个带数字的论断；公开分享过的点名公司/系统，记不清写「量级：约 X」，只用公开事实，不编造。
+
+### 你项目的对照
+候选人项目档案里有相关实践必须逐条对照，标注「↩ 你项目的实践：<对应做法>」；档案里没有的不标、不编造。
+
+### 常见坑与反例
+2-4 条，每条三行式：现象一行、根因一行、防法一行；优先该概念真实高频的事故形态。
+
+### 面试怎么讲
+先给 30 秒口述稿（3-5 句，能直接背）；再给追问预警：面试官最可能的 2-3 层追问，每层写清问法与应答要点，带数字或边界条件。
+
+正文中把 1-3 个最关键概念用 [[概念名]] 标注（各只标第一次出现）。`,
   greeting: () => L('你好，我是今天的面试官。先做个简单的自我介绍吧，重点讲讲和这个岗位相关的经历。', "Hi, I'm today's interviewer. Let's start with a quick self-introduction — focus on the experience most relevant to this role."),
   trans: `你是翻译引擎。把用户给的中文内容忠实译成英文：只输出译文本身，不解释、不增删、不改写，保留原有的 markdown 结构。`,
 }
@@ -1110,8 +1197,9 @@ const historyPage = () => {
   return `${back('#/me', L('我的', 'Me'))}<h1>${L('讲解历史', 'Explanation history')} <small>${L(`${es.length} 条`, `${es.length} records`)}</small></h1>
 ${es.map(e => `<div class="card"><b>${esc(e.term)}</b> <small style="display:inline">${esc(e.src || '')} · ${new Date(e.at).toLocaleString()}</small>
 <div class=md>${md(e.explain || '')}</div>
+${deepHTML(e)}
 ${transHTML(e, `trExplain(this, '${e.id}')`)}
-<div class=chips><button class="chip on" onclick="noteTerm(${esc(JSON.stringify(e.term))}, ${esc(JSON.stringify(e.explain || ''))}, ${esc(JSON.stringify(e.src || ''))})">${L('📒 记到笔记', '📒 Save to notes')}</button></div></div>`).join('') || `<small>${L('还没有讲解记录。阅读课程或 AI 回答时划词点「讲解」，每次都会记到这里', 'No explanations yet. Select text while reading and tap "Explain" — every one is logged here')}</small>`}
+<div class=chips><button class="chip on" onclick="noteTerm(${esc(JSON.stringify(e.term))}, ${esc(JSON.stringify(e.deep || e.explain || ''))}, ${esc(JSON.stringify(e.src || ''))})">${L('📒 记到笔记', '📒 Save to notes')}</button></div></div>`).join('') || `<small>${L('还没有讲解记录。阅读课程或 AI 回答时划词点「讲解」，每次都会记到这里', 'No explanations yet. Select text while reading and tap "Explain" — every one is logged here')}</small>`}
 ${es.length ? `<div class=footer><button class=danger onclick="clearExplains()">${L('清空讲解历史', 'Clear explanation history')}</button></div>` : ''}`
 }
 
