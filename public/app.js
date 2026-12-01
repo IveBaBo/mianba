@@ -435,7 +435,7 @@ async function translateRec(btn, rec, loc) { // loc：调用点定位串（g:/d:
         else btn.outerHTML = transHTML(rec)
       }
     }
-  }, { doneHash: location.hash || '#/' }) // 译文挂 rec.en 随 state 持久化：异页完成通知跳回该消息所在页即见
+  }, { doneHash: String(loc || '').startsWith('iv:') ? null : (location.hash || '#/') }) // 译文挂 rec.en 随 state 持久化：异页完成通知跳回该消息所在页即见。iv 定位串例外传 null（返工 2026-12-01-05）：跳回 #/i/<tid> 会 startInterview 整场重置、译文不可见——同 iv/sendAnswer「只报完成不引跳」；译文随会话丢失属第 3 期语义
 }
 // 各页按钮的数据定位：点击时从 S 现取（切页/重载后仍指向最新对象）；第三参 = trans 锁的调用点 key
 const trGapMsg = (btn, i) => { const c = curGap(); return translateRec(btn, c.g?.chat?.[i], `g:${c.tid}:${c.gi}:${i}`) }
