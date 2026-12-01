@@ -229,7 +229,17 @@ const load = async () => {
   S = await api('/api/state')
   cache.write({ state: S, jobs: J && J !== false ? J : cache.read()?.d?.jobs })
 }
-const save = () => api('/api/state', S, 'PUT').then(() => { cache.write({ state: S, jobs: J && J !== false ? J : cache.read()?.d?.jobs }) })
+// save 串行化（「AI思考中」第 0 期安全地基）：并发 fetch 可能走浏览器不同连接、PUT 乱序到达，
+// 后发的旧快照会覆盖先发的新数据。排队链——新 save 排在在途 save 完成后才发下一个 PUT；
+// 排队到执行时刻才取最新 S（内存变更即时生效，中间态天然合并写入，不重放旧快照）。
+// 链本身吞掉上一轮的失败（一次 PUT 失败不堵死后面的保存），错误只抛给当次调用者——与旧版调用方的 try/catch 契约一致。
+let saveChain = Promise.resolve()
+const save = () => {
+  const p = saveChain.then(() => api('/api/state', S, 'PUT')
+    .then(() => { cache.write({ state: S, jobs: J && J !== false ? J : cache.read()?.d?.jobs }) }))
+  saveChain = p.catch(() => {})
+  return p
+}
 // 切回前台重复拉 jobs 的新鲜期（分钟）：距上次成功拉取不足这个数不再拉，省掉手机端每次回前台整份重下。
 // 想调整频率只改这一个数；整页手动刷新不受此限制（启动路径总是拉）。
 const JOBS_FRESH_MIN = 10
@@ -1082,7 +1092,10 @@ async function importPDF(file) {
     }
     const text = pages.join('\n').trim()
     if (!text) throw new Error(L('PDF 里没抽到文字（可能是扫描件），直接粘贴文字吧', 'No text extracted from this PDF (probably a scan) — paste the text directly instead'))
-    $('#resume').value = text
+    // 解析完成时用户可能已离开简历页：元素不在就如实提示丢弃，别对 null 赋值炸掉
+    const el = $('#resume')
+    if (!el) return alert(L('PDF 已解析完，但你已离开简历页，内容没有填入——请回到简历页重新导入', 'The PDF was parsed but you have left the resume page, so it was not filled in — go back to the resume page and import it again'))
+    el.value = text
   })
 }
 
@@ -1418,7 +1431,7 @@ function askDrill(id, text) {
     domOf(id).chat = [...messages, { role: 'assistant', content: reply }]
     await save()
     route()
-    $('#chat').lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' })
+    $('#chat')?.lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' }) // 已导航离开（#chat 不在）就跳过滚动，别炸
   })
 }
 function clearDrill(id) {
@@ -1485,9 +1498,13 @@ const curGap = () => { const [, , tid, i] = location.hash.split('/'); return { t
 const genStudy = (force = false) => withBusy(async () => {
   const { t, g } = curGap()
   if (!g || (g.study && !force)) return
+  // 竞态修复（第 0 期）：发起时记下这条差距的 tid+i，完成时按 id 现取——生成期间切到别的差距，
+  // 结果不再写进「当前所在」的条目；目标/差距已删则丢弃结果并如实提示（原来误报「AI 返回格式不对」）
+  const [, , tid, gi] = location.hash.split('/')
   const r = await askJSON(P.study, `${P.material(t)}\n\n<要求>${g.requirement}</要求>\n<简历证据>${g.evidence || '无'}</简历证据>\n<追问>${g.probe}</追问>`)
-  const fresh = curGap().g
-  if (!fresh || !Array.isArray(r.concepts)) throw new Error(L('AI 返回格式不对，再试一次', 'AI returned an unexpected format, try again'))
+  const fresh = gapOf(tid, +gi)
+  if (!fresh) return alert(L('这条差距在生成期间被删除了，学习资料已丢弃', 'This requirement was deleted while generating — the study material was discarded'))
+  if (!Array.isArray(r.concepts)) throw new Error(L('AI 返回格式不对，再试一次', 'AI returned an unexpected format, try again'))
   fresh.study = { concepts: r.concepts, approach: r.approach }
   await save()
   route()
@@ -1497,13 +1514,16 @@ function askGap(text = $('#answer').value.trim()) {
   if (!text || busy) return
   withBusy(async () => {
     const { t, g } = curGap()
+    // 竞态修复同 genStudy：发起时记 tid+i，完成时按 id 现取——切到别的差距不串写；已删则丢弃并如实提示
+    const [, , tid, gi] = location.hash.split('/')
     const messages = [...(g.chat || []), { role: 'user', content: text }]
     const reply = await chat(P.tutor(t, g), messages)
-    const fresh = curGap().g
+    const fresh = gapOf(tid, +gi)
+    if (!fresh) return alert(L('这一条在回答期间被删除了，回答已丢弃', 'This requirement was deleted while answering — the reply was discarded'))
     fresh.chat = [...messages, { role: 'assistant', content: reply }]
     await save()
     route()
-    $('#chat').lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' })
+    $('#chat')?.lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' }) // 已导航离开（#chat 不在）就跳过滚动，别炸
   })
 }
 const grow = el => { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 180) + 'px' }
