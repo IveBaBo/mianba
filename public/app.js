@@ -359,6 +359,72 @@ function renderPanel() {
   el.innerHTML = `<div class=phead>${L('AI 任务', 'AI tasks')}</div>
 ${runs ? `<div class=psec>${L('在跑', 'Running')}</div>${runs}` : ''}
 ${done ? `<div class=psec>${L('最近完成', 'Recent')}</div>${done}` : ''}`
+  placePanel(el)
+}
+// ---------- busybar 拖动（2026-12-01-06，殿下痛点：固定底部挡导航栏）----------
+// 默认位让出 tabbar（CSS bottom 70px）；拖走后记 localStorage、刷新保持；每次应用都按当前视口钳回。
+// 拖动基建复用讲解区 bindSheetDrag 一套：Pointer Events + setPointerCapture（缺失退 window）+ AbortController 收尾。
+// 与「点击开面板」共存：按下后位移 >BUSY_DRAG_PX 才判拖动（拖动期间不开合面板）；没拖过 pointerup 当点击
+const BUSY_DRAG_PX = 6
+const busyKey = 'mianba.busypos' // {l,t}（px，左上角）；无记录=CSS 默认位
+let busyPos = null
+function loadBusyPos() { // 启动/测试用：读持久位置（坏记录当没有）
+  try { const p = JSON.parse(localStorage.getItem(busyKey) || 'null'); busyPos = (p && Number.isFinite(p.l) && Number.isFinite(p.t)) ? p : null } catch { busyPos = null }
+  applyBusyPos()
+}
+function applyBusyPos() { // 应用位置并现钳（视口可能已变小）；写回 busyPos 让钳后值成为新基准。null=回 CSS 默认
+  const bar = $('#busybar'); if (!bar) return
+  if (!busyPos) { bar.style.left = bar.style.top = bar.style.right = bar.style.bottom = bar.style.transform = ''; return }
+  const w = bar.offsetWidth || 160, h = bar.offsetHeight || 42
+  const l = Math.round(Math.min(Math.max(4, busyPos.l), Math.max(4, innerWidth - w - 4)))
+  const t = Math.round(Math.min(Math.max(4, busyPos.t), Math.max(4, innerHeight - 24))) // 顶上至少留 24px 抓手（同 sheet 钳法）
+  busyPos = { l, t }
+  bar.style.left = l + 'px'; bar.style.top = t + 'px'; bar.style.right = 'auto'; bar.style.bottom = 'auto'; bar.style.transform = 'none'
+}
+const setBusyPos = (l, t) => { busyPos = { l, t }; applyBusyPos() }
+const saveBusyPos = () => { try { localStorage.setItem(busyKey, JSON.stringify(busyPos)) } catch { /* 装满就算了 */ } }
+function bindBusyDrag() {
+  const bar = $('#busybar')
+  if (!bar || bar.__dragBound) return
+  bar.__dragBound = true
+  bar.addEventListener('pointerdown', e => {
+    if (e.target?.closest?.('button') || (e.button != null && e.button > 0)) return // 按钮上的按下留给点击
+    const r = bar.getBoundingClientRect() // 从当前视觉位置接管（默认位的 transform 已含在 rect 里，拖起不跳）
+    let dragged = false
+    const sx = e.clientX || 0, sy = e.clientY || 0
+    let carrier = bar
+    if (typeof bar.setPointerCapture === 'function') { try { bar.setPointerCapture(e.pointerId) } catch { carrier = window } }
+    else carrier = window
+    const ctl = new AbortController()
+    const mv = ev => {
+      const dx = (ev.clientX || 0) - sx, dy = (ev.clientY || 0) - sy
+      if (!dragged && Math.hypot(dx, dy) <= BUSY_DRAG_PX) return // 阈值内不动：点按/手抖都算点击
+      dragged = true
+      bar.style.transition = 'none'
+      setBusyPos(r.left + dx, r.top + dy)
+      if (panelOpen) renderPanel() // 面板开着：锚点实时跟随
+    }
+    const up = () => {
+      ctl.abort(); bar.style.transition = ''
+      if (dragged) saveBusyPos() // 拖完才落盘（移动中不写）
+      else togglePanel() // 没拖过=点击：开合面板（HTML onclick 已移除，统一从 pointer 走）
+    }
+    carrier.addEventListener('pointermove', mv, { signal: ctl.signal })
+    carrier.addEventListener('pointerup', up, { signal: ctl.signal })
+    carrier.addEventListener('pointercancel', up, { signal: ctl.signal })
+    if (carrier === bar) bar.addEventListener('lostpointercapture', up, { signal: ctl.signal })
+  })
+}
+// 面板锚点跟随：默认位走 CSS（居中、bar 上方）；拖动位按 bar 矩形现算——上方放得下就上弹，
+// 放不下（bar 贴顶）转下弹；左右也钳进视口
+function placePanel(el) {
+  if (!busyPos) { el.style.left = el.style.top = el.style.bottom = el.style.transform = ''; return }
+  const r = $('#busybar')?.getBoundingClientRect?.() || { left: (innerWidth - 160) / 2, top: innerHeight - 120, bottom: innerHeight - 78 }
+  const pw = el.offsetWidth || 250, ph = el.offsetHeight || 200
+  el.style.left = Math.round(Math.min(Math.max(4, r.left), Math.max(4, innerWidth - pw - 4))) + 'px'
+  el.style.transform = 'none'
+  if (r.top > ph + 12) { el.style.top = ''; el.style.bottom = Math.round(innerHeight - r.top + 8) + 'px' } // 上弹：面板底=bar 顶-8
+  else { el.style.bottom = ''; el.style.top = Math.round(Math.min(r.bottom + 8, Math.max(4, innerHeight - ph - 4))) + 'px' } // 下弹：面板顶=bar 底+8
 }
 // withBusy(key, fn, meta)（第 1 期锁 + 第 2 期通知）：锁语义照旧——同 key 拒绝不排队、异 key 并行、上限 3。
 // meta = {doneHash}：「查看」跳转目标，缺省=发起页；iv 传 null 关跳转（离开面试页再回去会整场重置，
@@ -1784,6 +1850,10 @@ function stopVoice() {
 
 // ---------- 启动 ----------
 addEventListener('hashchange', route)
+// busybar 拖动（2026-12-01-06）：载入持久位置并按当前视口钳回；视口再变（旋转/分屏）也钳
+loadBusyPos()
+bindBusyDrag()
+addEventListener('resize', () => { if (busyPos) setBusyPos(busyPos.l, busyPos.t) })
 // 切回前台时拉一次最新状态，避免另一台设备改过的数据被这边旧数据覆盖。
 // 只有首页重新渲染：其他页可能正填着表单（切出去复制 JD 再回来）
 const onHome = () => !location.hash || location.hash === '#/'
