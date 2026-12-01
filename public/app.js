@@ -587,20 +587,29 @@ const projectsBlock = () => S.projects?.length
 // 一律静默返回空串——「考我」离线行为与接入前完全一致（等同现状不炸）。
 const cmOn = () => (localStorage.getItem('mianba.codemap') ?? 'on') === 'on' // 「结合真实系统出题」开关，默认开
 const setCm = on => { localStorage.setItem('mianba.codemap', on ? 'on' : 'off'); route() }
-let cm = null // null=未加载（下次调用再试）；加载成功后 { map, suite, mani, commit, cards }
-let CM_BUDGET = 8000 // codeBlock 总输出硬上限（字符）：套件节选 1.5K + 服务卡各 1.2K 常态约 6.5K，这是兜底闸
+let cm = null // null=未加载（下次调用再试）；加载成功后 { map, suites, mani, commit(兼容镜像), cards }
+let CM_BUDGET = 8000 // codeBlock 总输出硬上限（字符）：套件卡 ≤1.2K×1-2 + 服务卡各 ≤1.2K×4 常态 ≤6.5K，这是兜底闸
 const cmText = (p, timeout = 30_000) => { // md 是纯文本不走 api()（它只解析 JSON）；超时防护同式
   const sig = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(timeout) : undefined
   return fetch('/api/codemap/' + p, sig ? { signal: sig } : {}).then(r => { if (!r.ok) throw new Error(`codemap ${p} ${r.status}`); return r.text() })
 }
+// 多套件（2026-12-01-08，单 07 并入 partner 后的前端支持）：
+// - suiteCardOf：power 沿用旧文件名 suite-card.md（兼容既有部署）；其余套件 suite-card-<name>.md（partner → suite-card-partner.md）
+// - suiteOf：domain-map 条目的套件归属；老 digest 无 suite 字段一律 power（07 并入前的唯一套件）
+const suiteCardOf = s => s === 'power' ? 'suite-card.md' : `suite-card-${s}.md`
+const suiteOf = v => v?.suite || 'power'
 const cmLoad = async () => {
   if (cm) return cm
-  const [map, suite, mani] = await Promise.all([
+  const [map, mani] = await Promise.all([
     api('/api/codemap/domain-map.json'),
-    cmText('suite-card.md'),
     api('/api/codemap/codemanifest.json'),
   ])
-  cm = { map: (map && map.services) || {}, suite: String(suite || ''), mani: mani || {}, commit: String(mani?.suite_commit || ''), cards: {} }
+  // 套件登记：manifest.suites 逐套件（各带 commit/时间）；老单套件 manifest 无此键 → 回退 suite_commit 的 power。
+  // 套件卡随登记并行取：单卡 404（老部署无 partner 卡）给空串，注入时自然跳过——不炸整段
+  const suites = Object.entries(mani?.suites || { power: { commit: mani?.suite_commit } })
+    .map(([name, v]) => ({ name, commit: String(v?.commit || ''), at: v?.generated_at || '', card: '' }))
+  await Promise.all(suites.map(async s => { s.card = await cmText(suiteCardOf(s.name)).catch(() => '') }))
+  cm = { map: (map && map.services) || {}, suites, mani: mani || {}, commit: String(mani?.suite_commit || ''), cards: {} }
   return cm
 }
 // 领域名 → 服务卡：关键词与领域名互为包含（各≥2 字）算一次命中；按命中数排序取前 4（card 为 null 的排除项跳过）
@@ -610,16 +619,22 @@ const cmMatch = name => Object.entries(cm.map)
   .sort((a, b) => b.hits - a.hits || a.svc.localeCompare(b.svc))
   .slice(0, 4)
 const cmClip = (s, n) => String(s).length > n ? String(s).slice(0, n) + '…（截断）' : String(s)
-// codeBlock(domainName)：仿 projectsBlock 的素材段。套件卡恒注（节选 ≤1.5K）+ 命中服务卡 2-4 张（各 ≤1.2K），
-// 来源标注 suite_commit 短哈希；总输出超 CM_BUDGET 截断并标注。
+// codeBlock(domainName)：仿 projectsBlock 的素材段。套件卡按命中卡归属选择注入（2026-12-01-08 修
+// 隐性缺陷：旧版恒取 merged suite-card 前 1500 字=power 节，partner 节永远注不进）——
+// 命中卡全部同套件→只注该套件卡节选 ≤1.2K；跨套件或零命中→各套件卡 ≤0.8K；命中服务卡 2-4 张（各 ≤1.2K，
+// 非 power 卡标题带套件名）；来源标注逐套件 commit 短哈希；总输出超 CM_BUDGET（8000 不变）截断并标注
 const codeBlock = async name => {
   if (!cmOn()) return ''
   try {
     await cmLoad()
-    const parts = [`<项目代码档案（结构化摘要，suite_commit ${cm.commit.slice(0, 8) || '?'}）>\n## 套件技术栈与约束（节选）\n${cmClip(cm.suite, 1500)}`]
-    for (const { svc, v } of cmMatch(String(name || ''))) {
+    const hits = cmMatch(String(name || ''))
+    const one = hits.length === 1 || (hits.length > 1 && hits.every(x => suiteOf(x.v) === suiteOf(hits[0].v))) // 命中卡全同套件
+    const want = one ? cm.suites.filter(s => s.name === suiteOf(hits[0].v)) : cm.suites
+    const parts = [`<项目代码档案（结构化摘要，${cm.suites.map(s => `${s.name} ${s.commit.slice(0, 8) || '?'}`).join(' · ')}）>`]
+    for (const s of want) if (s.card) parts.push(`## 套件技术栈与约束（${s.name} 节选）\n${cmClip(s.card, one ? 1200 : 800)}`)
+    for (const { svc, v } of hits) {
       if (!cm.cards[svc]) cm.cards[svc] = await cmText(v.card).catch(() => '') // 单卡拉不到：跳过这张，不炸整段
-      if (cm.cards[svc]) parts.push(`## 服务卡：${svc}（${v.module}）\n${cmClip(cm.cards[svc], 1200)}`)
+      if (cm.cards[svc]) parts.push(`## 服务卡：${svc}（${v.module}${suiteOf(v) === 'power' ? '' : ' · ' + suiteOf(v)}）\n${cmClip(cm.cards[svc], 1200)}`)
     }
     let text = parts.join('\n\n') + '\n</项目代码档案>'
     if (text.length > CM_BUDGET) text = text.slice(0, CM_BUDGET) + `\n…（已达 ${CM_BUDGET} 字符预算上限，截断）\n</项目代码档案>`
@@ -1026,14 +1041,24 @@ async function cmView() {
   try {
     await cmLoad()
     const man = cm.mani, st = man.stats || {}
-    const svcN = Object.values(cm.map).filter(v => v?.card).length
     const enumN = st.total_enums ?? '—'
     const ddlT = Object.values(st.ddl || {}).reduce((a, x) => a + (x?.tables || 0), 0)
-    const groups = {} // 服务卡按 domain-map 的模块标签分组（card 为 null 的排除项不列）
-    for (const [svc, v] of Object.entries(cm.map)) if (v?.card) (groups[v.module || L('其他', 'Other')] ??= []).push([svc, v])
+    // 两级分组（2026-12-01-08）：套件（manifest.suites 序，兜底 map 里多出的漂移套件）→ 模块组；
+    // docs-only 条目（card 为 null）照列但标注「仅文档，未出卡」、不可展开（没卡可拉）
+    const tree = {}
+    for (const [svc, v] of Object.entries(cm.map)) {
+      const su = tree[suiteOf(v)] ??= {}
+      ;(su[v.module || L('其他', 'Other')] ??= []).push([svc, v])
+    }
+    const names = [...cm.suites.map(s => s.name), ...Object.keys(tree).filter(n => !cm.suites.some(s => s.name === n))]
+    const cardsOf = n => Object.values(tree[n] || {}).reduce((a, l) => a + l.filter(([, v]) => v?.card).length, 0)
+    const row = ([svc, v]) => v?.card
+      ? `<details class=card ontoggle="cmCardToggle(this, '${esc(svc)}')"><summary><b>${esc(svc)}</b><small>${esc((v.keywords || []).join('、'))}</small></summary><div class="md cmmark">${loading()}</div></details>`
+      : `<div class=card><b>${esc(svc)}</b><small>${L('仅文档，未出卡', 'docs only — no card')}</small></div>`
     if (el()) el().innerHTML = `<div class=card><small>${L('结构化摘要（隐私层 A）：只含服务职责、类与枚举清单、DDL 摘编，无代码原文；删除服务器上的 codemap 目录即整体下线', 'Structured summaries (privacy tier A): service duties, class & enum inventories, DDL digests only — no source code; delete the codemap directory on the server to take it fully offline')}</small>
-<div class=meta><span class=pill>${L('套件', 'Suite')}: power</span><span class=pill>suite_commit ${esc(cm.commit.slice(0, 8) || '?')}</span><span class=pill>${L('生成于', 'generated')} ${esc(man.generated_at || '?')}</span><span class=pill>${L(`服务卡 ${svcN} 张`, `${svcN} cards`)}</span><span class=pill>${L(`枚举 ${enumN}`, `${enumN} enums`)}</span><span class=pill>${L(`DDL 表 ${ddlT}`, `${ddlT} DDL tables`)}</span></div></div>
-${Object.entries(groups).map(([g, list]) => `<h2>${esc(g)} <small>${L(`${list.length} 张`, `${list.length} cards`)}</small></h2>${list.map(([svc, v]) => `<details class=card ontoggle="cmCardToggle(this, '${esc(svc)}')"><summary><b>${esc(svc)}</b><small>${esc((v.keywords || []).join('、'))}</small></summary><div class="md cmmark">${loading()}</div></details>`).join('')}`).join('')}`
+<div class=meta>${names.map(n => { const s = cm.suites.find(x => x.name === n) || { commit: '', at: '' }
+  return `<span class=pill>${L('套件', 'Suite')} ${esc(n)}</span><span class=pill>${esc(n)} ${esc(s.commit.slice(0, 8) || '?')}</span><span class=pill>${L('生成于', 'generated')} ${esc(s.at || man.generated_at || '?')}</span><span class=pill>${L(`${cardsOf(n)} 张卡`, `${cardsOf(n)} cards`)}</span>` }).join('')}<span class=pill>${L(`枚举 ${enumN}`, `${enumN} enums`)}</span><span class=pill>${L(`DDL 表 ${ddlT}`, `${ddlT} DDL tables`)}</span></div></div>
+${names.map(n => Object.entries(tree[n] || {}).map(([g, list]) => `<h2>${esc(n)} · ${esc(g)} <small>${L(`${list.length} 项`, `${list.length} entries`)}</small></h2>${list.map(row).join('')}`).join('')).join('')}`
   } catch (e) {
     if (el()) el().innerHTML = `<div class=card><small>${L('代码档案不可用（服务器未部署 codemap 或网络不通）。「考我」自动退回通用出题，其余功能不受影响。', 'Code archive unavailable (codemap not deployed on the server, or offline). "Quiz me" falls back to generic questions; everything else is unaffected.')}</small></div>`
   }
