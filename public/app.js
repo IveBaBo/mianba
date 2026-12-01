@@ -3,6 +3,18 @@ const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 const txt = v => Array.isArray(v) ? v.join('\n') : v // AI 偶尔把字符串字段返回成数组
 
+// ---------- 忙锁（「AI思考中」第 1 期：解锁）----------
+// 单布尔静默吞一切 → per-target Map：同 key 在跑提示不排队，不同 key 并行，并发上限 MAX_AI。
+// key 粒度（方案 §3）：deep:<recId>｜ans:<domId>:<i>｜trans:<定位串>｜drill:<domId>（对话流整域一把）｜
+// gap:<tid>:<i>（学习资料与问答同条互斥）｜card:<domId>（facts/大纲/小节同域互斥）、card:from:<tid>:<i>（从岗位建卡）｜
+// explain:<term>｜note:<noteId>｜t:<tid>（定制简历/面经/识别领域同岗互斥）｜analyze（建目标）｜pdf（导入 PDF）｜
+// iv（模拟面试——沉浸单飞，决策 4：第 3 期再议）
+let busyM = new Map() // key → { t0, label }
+let busy = false // 兼容镜像：= 在途 AI 任务非空。busybar 可见性与外部观测（例池 harness/控制台）沿用；锁逻辑一律走 busyM
+const MAX_AI = 3 // 并发上限（方案决策 1/2 推荐值）：server 零频控，前端把「同时长跑」限在 3
+let busyTick = null // busybar 唯一秒表：多任务时计「最长在途任务」已跑秒数
+let saveN = 0 // 在途纯保存计数（withSave）：回前台盲拉守卫用——待写变更没落盘前不拉 state 覆盖内存
+
 // ---------- 主题：默认跟随系统，可手动锁定深/浅 ----------
 const themeState = () => localStorage.getItem('mianba.theme') || 'auto'
 function applyTheme() {
@@ -26,7 +38,7 @@ function applyLang() {
   document.documentElement.lang = langState() === 'en' ? 'en' : 'zh-CN'
   document.title = L('面霸', 'Mianba')
   document.querySelectorAll('#tabs a').forEach(a => { const p = TABS[a.dataset.t]; if (p) a.querySelector('.tlabel').textContent = L(...p) })
-  const bl = $('#busylabel'); if (bl) bl.textContent = L('AI 思考中', 'AI thinking')
+  renderBusy() // busybar 文案随在途任务数走（0/1 个「AI 思考中」，≥2 个「AI 任务 N 个」），切语言顺带刷新
   // 划词条按钮按 data-i 定位（#5：原来靠 chip 数量===2 猜位置，多一个按钮就错位）
   const be = $('#selbar [data-i=explain]'); if (be) be.textContent = L('📖 讲解', '📖 Explain')
   const bn = $('#selbar [data-i=note]'); if (bn) bn.textContent = L('📒 记笔记', '📒 Save note')
@@ -73,7 +85,7 @@ const elCtx = el => {
 function termExplain(el) { explainTerm(el.textContent.trim(), undefined, elCtx(el)) }
 
 function explainTerm(term, src, ctx) {
-  withBusy(async () => {
+  withBusy('explain:' + term, async () => {
     const from = src || selInfo?.src || L('阅读中', 'Reading')
     const explain = await chat(P.explain,
       [{ role: 'user', content: `${L('概念', 'Concept')}: ${term}\n${L('来源', 'Source')}: ${from}\n${L('划词上下文', 'Selection context')}:\n${ctx || L('（无）', '(none)')}${projectsBlock()}` }],
@@ -157,7 +169,7 @@ const deepHTML = rec => hasDeep(rec) ? deepFold(rec, false)
 async function deepExplain(btn, id) {
   const rec = (S.explains || []).find(e => e.id === id)
   if (!rec || hasDeep(rec)) return
-  withBusy(async () => {
+  withBusy('deep:' + id, async () => {
     btn.disabled = true
     btn.textContent = L('深度讲解中…约 1-3 分钟', 'Deep dive running… about 1-3 min')
     try {
@@ -183,7 +195,7 @@ async function deepExplain(btn, id) {
 }
 
 function noteTerm(term, explain, src) {
-  withBusy(async () => {
+  withSave(async () => {
     S.notes ??= []
     if (S.notes.some(n => n.term === term)) { hideSheet(); return alert(L('这个概念已在笔记本里', 'Already in your notes')) }
     S.notes.push({ id: crypto.randomUUID(), term, explain, src: src || selInfo?.src || '', at: new Date().toISOString() })
@@ -195,7 +207,6 @@ function noteTerm(term, explain, src) {
 
 let S = { resume: '', targets: [] }
 let ready = false // state 没加载完不渲染，避免空状态闪现（这个窗口期保存会把数据清空）
-let busy = false
 let J = null // 岗位雷达：null 加载中，false 服务器没接巡检数据
 const jf = { view: 'todo', sort: 'new', q: '' }
 
@@ -273,23 +284,66 @@ async function askJSON(system, user) {
 const target = id => S.targets.find(t => t.id === id)
 const title = t => `${t.company} · ${t.role}`
 
-async function withBusy(fn) {
-  if (busy) return
-  busy = true
-  document.body.classList.add('busy')
-  // 挂个秒数计时：长回答时能看出还在跑，不是卡死
-  const t0 = Date.now()
-  const tick = setInterval(() => { const el = $('#busysec'); if (el) el.textContent = Math.round((Date.now() - t0) / 1000) + ' s' }, 1000)
-  try { await fn() } catch (e) { alert(e.message) } finally { busy = false; clearInterval(tick); document.body.classList.remove('busy') }
+// 任务名（按 key 前缀）：拒绝提示里报清「哪个任务」在跑；第 2 期任务面板可直接复用 Map 里的 label
+const busyLabel = key => ({
+  deep: L('深度讲解', 'Deep dive'), ans: L('解答', 'Answer'), trans: L('译 EN', 'Translate'), drill: L('考我对话', 'Quiz chat'),
+  gap: L('差距页任务', 'Gap-page task'), card: L('领域卡课程', 'Domain card'), explain: L('划词讲解', 'Explain'), note: L('笔记讲解', 'Note explanation'),
+  t: L('岗位操作', 'Target operation'), analyze: L('差距分析', 'Gap analysis'), pdf: L('导入 PDF', 'Import PDF'), iv: L('模拟面试', 'Mock interview'),
+}[String(key).split(':')[0]] || String(key))
+// 拒绝原因（空串=放行）：同 key 在跑 → 说清是哪个任务；达并发上限 → 如实报数。不再静默吞
+const lockWhy = key => {
+  const d = busyM.get(key)
+  if (d) return L(`「${d.label}」还在处理中，等它完成再试`, `"${d.label}" is still running — wait for it to finish`)
+  if (busyM.size >= MAX_AI) return L(`已有 ${MAX_AI} 个 AI 任务在跑，等一个完成再发新的`, `${MAX_AI} AI tasks are already running — wait for one to finish before starting more`)
+  return ''
+}
+// 轻提示：重复点击/达上限这类非致命反馈，不打断（区别于错误 alert）、也绝不静默吞
+let toastTimer = null
+function toast(msg) {
+  let t = $('#toast')
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t) }
+  t.textContent = msg
+  t.classList.add('show')
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { t?.classList?.remove('show') }, 2600)
+}
+// busybar 聚合显示：1 个任务照旧「AI 思考中 + 秒数」；≥2 个「AI 任务 N 个」；秒数 = 最长在途任务已跑秒数。
+// body.busy 只控可见性、不吞点击（CSS 本就不禁交互，现状保持）
+function renderBusy() {
+  busy = busyM.size > 0 // 兼容镜像同步
+  document.body.classList.toggle('busy', busy)
+  const bl = $('#busylabel')
+  if (bl) bl.textContent = busyM.size > 1 ? L(`AI 任务 ${busyM.size} 个`, `${busyM.size} AI tasks`) : L('AI 思考中', 'AI thinking')
+  clearInterval(busyTick); busyTick = null
+  if (busyM.size) busyTick = setInterval(() => {
+    const el = $('#busysec')
+    if (el && busyM.size) el.textContent = Math.round((Date.now() - Math.min(...[...busyM.values()].map(x => x.t0))) / 1000) + ' s'
+  }, 1000)
+}
+// withBusy(key, fn)（第 1 期重写）：per-target 锁。同 key 拒绝并提示（不排队）；不同 key 并行；
+// 返回 Promise<true>=已受理（完成时落定）| false=已拒绝（立刻落定）
+async function withBusy(key, fn) {
+  const why = lockWhy(key)
+  if (why) { toast(why); return false }
+  busyM.set(key, { t0: Date.now(), label: busyLabel(key) })
+  renderBusy()
+  try { await fn() } catch (e) { alert(e.message) } finally { busyM.delete(key); renderBusy() }
+  return true
+}
+// 纯保存轻包装（16 处无 LLM 操作退出锁体系）：不进锁表、不计数、不限并——AI 任务跑着也能记投递/存简历/删笔记；
+// 只保留错误提示（原 withBusy 的 catch 语义）。saveN 供回前台盲拉守卫（见 visibilitychange）
+async function withSave(fn) {
+  saveN++
+  try { await fn() } catch (e) { alert(e.message) } finally { saveN-- }
 }
 
 // ---------- 按需翻译：对话消息与划词讲解的「译 EN」，译文存记录的 en 字段随 state 持久化 ----------
 // 翻译按钮就地把自身替换成英文区，不整页重画（不打断输入框草稿和滚动位置）；已译（en 非空白）不再调 LLM
 // #10：LLM 空串/纯空白不算已译——当失败处理，按钮可重点，不落空英文区
 const hasEn = rec => rec?.en != null && String(rec.en).trim() !== ''
-async function translateRec(btn, rec) {
+async function translateRec(btn, rec, loc) { // loc：调用点定位串（g:/d:/iv:/s:/e: 前缀），作 trans 锁 key——同一条消息只译一次
   if (!rec || hasEn(rec)) return
-  withBusy(async () => {
+  withBusy('trans:' + loc, async () => {
     btn.disabled = true
     btn.textContent = L('译 EN…', 'Translating…')
     try {
@@ -316,12 +370,12 @@ async function translateRec(btn, rec) {
     }
   })
 }
-// 各页按钮的数据定位：点击时从 S 现取（切页/重载后仍指向最新对象）
-const trGapMsg = (btn, i) => translateRec(btn, curGap().g?.chat?.[i])
-const trDrillMsg = (btn, id, i) => translateRec(btn, domOf(id)?.chat?.[i])
-const trIvMsg = (btn, i) => translateRec(btn, iv?.messages?.[i])
-const trSessionMsg = (btn, tid, sid, i) => translateRec(btn, target(tid)?.sessions?.find(s => s.id === sid)?.messages?.[i])
-const trExplain = (btn, id) => translateRec(btn, (S.explains || []).find(e => e.id === id))
+// 各页按钮的数据定位：点击时从 S 现取（切页/重载后仍指向最新对象）；第三参 = trans 锁的调用点 key
+const trGapMsg = (btn, i) => { const c = curGap(); return translateRec(btn, c.g?.chat?.[i], `g:${c.tid}:${c.gi}:${i}`) }
+const trDrillMsg = (btn, id, i) => translateRec(btn, domOf(id)?.chat?.[i], `d:${id}:${i}`)
+const trIvMsg = (btn, i) => translateRec(btn, iv?.messages?.[i], `iv:${i}`)
+const trSessionMsg = (btn, tid, sid, i) => translateRec(btn, target(tid)?.sessions?.find(s => s.id === sid)?.messages?.[i], `s:${tid}:${sid}:${i}`)
+const trExplain = (btn, id) => translateRec(btn, (S.explains || []).find(e => e.id === id), `e:${id}`)
 // 未译给按钮（stopPropagation：别触发消息气泡上的朗读），已译给中文下方的英文区
 const transHTML = (rec, onclick) => hasEn(rec)
   ? `<div class="md tren">${md(rec.en)}</div>`
@@ -365,7 +419,7 @@ const ansHTML = (m, id, i) => hasAns(m) ? ansFold(m)
 async function answerDrill(btn, id, i) {
   const d = domOf(id), m = d?.chat?.[i]
   if (!m || hasAns(m)) return
-  withBusy(async () => {
+  withBusy(`ans:${id}:${i}`, async () => {
     btn.disabled = true
     btn.textContent = L('解答中…', 'Answering…')
     try {
@@ -790,7 +844,7 @@ const projectPage = id => {
 <button class=danger onclick="delProject('${p.id}')">${L('删除这个项目', 'Delete this project')}</button>`
 }
 
-const saveProject = id => withBusy(async () => {
+const saveProject = id => withSave(async () => {
   const name = $('#pname').value.trim(), facts = $('#pfacts').value.trim()
   if (!name || !facts) return alert(L('项目名和事实卡都要填', 'Both project name and fact card are required'))
   S.projects ??= []
@@ -802,7 +856,7 @@ const saveProject = id => withBusy(async () => {
 
 const delProject = id => {
   if (!confirm(L('删除这个项目档案？', 'Delete this project profile?'))) return
-  withBusy(async () => {
+  withSave(async () => {
     S.projects = S.projects.filter(p => p.id !== id)
     await save()
     location.hash = '#/projects'
@@ -1059,16 +1113,17 @@ function route() {
     : page === 'g' ? gapPage(t, +sub)
     : home()
   if (page === 'i' && t) startInterview(t)
-  if (page === 'g' && t?.gaps[+sub] && !t.gaps[+sub].study) genStudy()
+  if (page === 'g' && t?.gaps[+sub] && !t.gaps[+sub].study && !busyM.has(`gap:${t.id}:${+sub}`)) genStudy() // 同条已在生成就静默跳过（自动路径不弹提示）
   if (page === 'jobs') renderJobs()
   if (page === 'new' && id) fillJD(decodeURIComponent(id)) // 建目标 JD 预填按需拉详情（不在建目标页时函数自己会退出）
   // 底部 tab：按路由高亮；模拟面试页全屏沉浸
-  // 课程页首次进入自动生成大纲（页面里有手动按钮兜底）
-  if (page === 'd' && id && domOf(id) && !domOf(id).outline && !busy) genOutline(id)
-  if (page === 'ds' && id && domOf(id)?.outline?.[+sub] && !domOf(id).sections?.[+sub] && !busy) genSection(id, +sub)
+  // 课程页自动生成（第 1 期守卫重写）：有 AI 任务在跑就不自动触发放号——想生成点页面上的手动按钮；
+  // 同域在生成时 busyM 非空自然拦住，不重复弹提示
+  if (page === 'd' && id && domOf(id) && !domOf(id).outline && !busyM.size) genOutline(id)
+  if (page === 'ds' && id && domOf(id)?.outline?.[+sub] && !domOf(id).sections?.[+sub] && !busyM.size) genSection(id, +sub)
   if (page === 'd' && id && sub != null && /^\d+$/.test(sub)) {
     const d0 = domOf(id), q0 = (d0?.quiz || '').split('\n').filter(Boolean)[+sub]
-    if (d0 && q0 && !(d0.chat || []).length) askDrill(id, q0)
+    if (d0 && q0 && !(d0.chat || []).length && !busyM.has('drill:' + id)) askDrill(id, q0) // 对话流已在跑就静默跳过
   }
   const tab = /^#\/(jobs|market)/.test(location.hash) ? 'jobs'
     : /^#\/(practice|domains|d\/)/.test(location.hash) ? 'practice'
@@ -1081,7 +1136,7 @@ function route() {
 // ---------- 动作 ----------
 async function importPDF(file) {
   if (!file) return
-  withBusy(async () => {
+  withBusy('pdf', async () => { // 类 4「半处」：纯内存填充不落 S，但解析要拉 pdfjs 且可被点多次——先保单飞串行，第 3 期随面试页一起再议
     const base = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/'
     const pdfjs = await import(base + 'pdf.min.mjs')
     pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs'
@@ -1099,7 +1154,7 @@ async function importPDF(file) {
   })
 }
 
-const saveResume = () => withBusy(async () => {
+const saveResume = () => withSave(async () => {
   S.resume = $('#resume').value.trim()
   await save()
   location.hash = '#/'
@@ -1109,7 +1164,7 @@ function analyze() {
   const [company, role, jd] = ['#company', '#role', '#jd'].map(s => $(s).value.trim())
   if (!company || !role || !jd) return alert(L('公司、岗位、JD 都要填', 'Company, role and JD are all required'))
   const [, page, jobId] = location.hash.split('/') // 从岗位雷达建的，记下来源岗位
-  withBusy(async () => {
+  withBusy('analyze', async () => { // 固定 key：建目标无 tid 可挂，双击「分析差距」只发一次 LLM、只建一个目标
     const t = { id: crypto.randomUUID(), company, role, jd, gaps: [], tailored: '', intel: '', sessions: [],
       ...(page === 'new' && jobId && { jobId: decodeURIComponent(jobId) }) }
     // 建目标即投递事实：stages 直接落 applied 首条；带来源岗位的连带把雷达标记置 applied（star/skip 覆盖）
@@ -1124,7 +1179,7 @@ function analyze() {
   })
 }
 
-const tailor = id => withBusy(async () => {
+const tailor = id => withBusy('t:' + id, async () => {
   const t = target(id)
   // P2-2'：简历改写+改动说明实测约 2800-3000 token，默认 2048 必截断 → 提到 8192；
   // 截断不入库：半截简历不覆盖旧版，提示重试
@@ -1138,7 +1193,7 @@ const tailor = id => withBusy(async () => {
 function addIntel(id) {
   const raw = $('#intel')?.value.trim()
   if (!raw) return alert(L('先粘贴面经原文', 'Paste the interview-experience text first'))
-  withBusy(async () => {
+  withBusy('t:' + id, async () => {
     const t = target(id)
     // P2-2'：intel 是追加式累积，半截摘要一旦入库就永久污染 → 截断不并入，提示重试
     const r = await chatFull(P.intel(t), [{ role: 'user', content: raw }])
@@ -1153,7 +1208,7 @@ const copyTailored = id => navigator.clipboard.writeText(target(id).tailored).th
 
 function delTarget(id) {
   if (!confirm(L('删除这个岗位和它的所有练习记录？', 'Delete this target role and all its mock sessions?'))) return
-  withBusy(async () => {
+  withSave(async () => {
     S.targets = S.targets.filter(t => t.id !== id)
     await save()
     location.hash = '#/'
@@ -1161,7 +1216,7 @@ function delTarget(id) {
 }
 
 // 追加一条投递进度；日期框留空就记今天，备注可选。时间统一 bjNow（北京无时区写法，与自动写入同口径）
-const addStage = (tid, s) => withBusy(async () => {
+const addStage = (tid, s) => withSave(async () => {
   const t = target(tid)
   const d = $('#stgdate')?.value
   const note = $('#stgnote')?.value.trim()
@@ -1176,7 +1231,7 @@ function delStage(tid, i) {
   const t = target(tid)
   if (!t?.stages?.[i]) return
   if (!confirm(L('删除这条进度记录？', 'Delete this status entry?'))) return
-  withBusy(async () => { t.stages.splice(i, 1); await save(); route() })
+  withSave(async () => { t.stages.splice(i, 1); await save(); route() })
 }
 
 // ---------- 练习引擎：掌握度 + 间隔重复 ----------
@@ -1220,7 +1275,7 @@ const wrongItems = () => {
 const weekDone = () => [...Array(7)].reduce((a, _, i) => a + (S.practice?.log?.[new Date(Date.now() - i * 86400e3).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 10)] || 0), 0)
 
 function recordPractice(key, m) {
-  withBusy(async () => {
+  withSave(async () => {
     S.practice ??= { items: {}, log: {}, streak: 0, lastDay: '' }
     const P = S.practice
     P.items ??= {}; P.log ??= {}
@@ -1270,7 +1325,7 @@ ${assess(`n:${id}`)}
 `
 }
 
-const genNoteExplain = id => withBusy(async () => {
+const genNoteExplain = id => withBusy('note:' + id, async () => {
   const n = noteOf(id)
   n.explain = await chat('你是资深架构师和面试辅导。用 2-4 句话通俗讲解给出的概念，最后单独一行「面试视角：」给一句要点，尽量带一个量级参照。简洁，中文。',
     [{ role: 'user', content: `${L('概念', 'Concept')}: ${n.term}\n${L('来源', 'Source')}: ${n.src || ''}${projectsBlock()}` }])
@@ -1278,14 +1333,14 @@ const genNoteExplain = id => withBusy(async () => {
   route()
 })
 
-const saveNoteNote = id => withBusy(async () => {
+const saveNoteNote = id => withSave(async () => {
   noteOf(id).note = $(`#nte-${id}`).value.trim()
   await save()
   route()
 })
 function delNote(id) {
   if (!confirm(L('删除这条笔记？', 'Delete this note?'))) return
-  withBusy(async () => {
+  withSave(async () => {
     S.notes = (S.notes || []).filter(x => x.id !== id)
     delete S.practice?.items[`n:${id}`]
     await save()
@@ -1307,7 +1362,7 @@ ${es.length ? `<div class=footer><button class=danger onclick="clearExplains()">
 
 function clearExplains() {
   if (!confirm(L('清空全部讲解历史？', 'Clear the entire explanation history?'))) return
-  withBusy(async () => { S.explains = []; await save(); route() })
+  withSave(async () => { S.explains = []; await save(); route() })
 }
 
 // 练习主页：今日任务 + 错题本 + 领域卡
@@ -1341,7 +1396,7 @@ const quizOf = facts => { const seg = String(facts).split(/面试常见建模题
   return seg.split('\n').map(x => x.trim()).filter(x => x.startsWith('- ')).map(x => x.slice(2)).join('\n') }
 
 function detectDomains(tid) {
-  withBusy(async () => {
+  withBusy('t:' + tid, async () => {
     const t = target(tid)
     const r = await chat('从下面的 JD 提取 3-6 个业务领域名（如：支付结算、订单履约、身份权限、库存调度、风控、数据同步、营销优惠）。每行一个，只写领域名，不要编号和解释。', [{ role: 'user', content: t.jd }])
     t.domains = r.split('\n').map(x => x.trim().replace(/^[-•\d.、]+\s*/, '')).filter(Boolean).slice(0, 6)
@@ -1350,7 +1405,7 @@ function detectDomains(tid) {
   })
 }
 
-// withBusy 不能嵌套（内层会被 busy 守卫静默吞掉），生成走不带守卫的 genDomainCardInner
+// 卡生成走不带锁的 genDomainCardInner：genDomainFromTarget 自己持 card:from 锁，内层再包一层会同键自拒
 const genDomainCardInner = async (id) => {
   const d = domOf(id)
   d.facts = await chat(P.domainGen, [{ role: 'user', content: `领域：${d.name}${projectsBlock()}` }],
@@ -1359,9 +1414,9 @@ const genDomainCardInner = async (id) => {
   await save()
 }
 
-const genDomainCard = id => withBusy(() => genDomainCardInner(id))
+const genDomainCard = id => withBusy('card:' + id, () => genDomainCardInner(id))
 
-const genDomainFromTarget = (tid, i) => withBusy(async () => {
+const genDomainFromTarget = (tid, i) => withBusy(`card:from:${tid}:${i}`, async () => { // key 挂目标槽位而非新领域 id：双击同一「生成知识卡」按钮两次命中同一把锁（每次 randomUUID 都不同，挂 id 挡不住）
   const t = target(tid)
   S.domains ??= []
   const d = { id: crypto.randomUUID(), name: t.domains[i], facts: '', quiz: '', chat: [] }
@@ -1371,7 +1426,7 @@ const genDomainFromTarget = (tid, i) => withBusy(async () => {
   location.hash = '#/d/' + d.id
 })
 
-const addDomain = () => withBusy(async () => {
+const addDomain = () => withSave(async () => {
   const name = $('#dname').value.trim()
   if (!name) return alert(L('领域名要填', 'Domain name is required'))
   S.domains ??= []
@@ -1381,7 +1436,7 @@ const addDomain = () => withBusy(async () => {
   location.hash = '#/domains'
 })
 
-const saveDomainFacts = id => withBusy(async () => {
+const saveDomainFacts = id => withSave(async () => {
   const d = domOf(id)
   d.facts = $('#dfacts').value.trim()
   d.quiz = quizOf(d.facts)
@@ -1390,7 +1445,7 @@ const saveDomainFacts = id => withBusy(async () => {
 })
 
 // ---------- 领域课程 ----------
-const genOutline = id => withBusy(async () => {
+const genOutline = id => withBusy('card:' + id, async () => { // facts/大纲/小节同域互斥（方案 key 粒度表）：同域并发生成会互踩 d.* 字段
   const d = domOf(id)
   const r = await askJSON(P.outlineGen, `领域：${d.name}${projectsBlock()}`)
   if (!Array.isArray(r.sections) || !r.sections.length) throw new Error(L('大纲格式不对，再试一次', 'Unexpected outline format, try again'))
@@ -1399,7 +1454,7 @@ const genOutline = id => withBusy(async () => {
   route()
 })
 
-const genSection = (id, i) => withBusy(async () => {
+const genSection = (id, i) => withBusy('card:' + id, async () => { // 同域互斥（同 genOutline）；不同节本可并行，但同域小节写的是同一个 d.sections——保守一把锁
   const d = domOf(id)
   const titles = d.outline.map((x, k) => `${k + 1}. ${x.t}`).join('\n')
   const content = await chat(P.sectionGen, [{ role: 'user', content: `领域：${d.name}\n\n课程大纲（当前要写第 ${i + 1} 节）：\n${titles}\n\n要写的节：${d.outline[i].t}${projectsBlock()}` }],
@@ -1418,12 +1473,15 @@ function drillSection(id, i) {
 }
 
 function askDrillSend(id) {
-  const text = $('#answer').value.trim()
-  if (!text || busy) return
+  const el = $('#answer'), text = el?.value.trim()
+  if (!text) return
+  const why = lockWhy('drill:' + id) // 先判后清：拒了（同题在答/满 3 并发）输入原样保留，字不丢
+  if (why) return toast(why)
+  el.value = ''; grow(el) // 发送即清空（去锁后防双击双条）：第二击读到空串自然无内容可发
   askDrill(id, text)
 }
 function askDrill(id, text) {
-  withBusy(async () => {
+  withBusy('drill:' + id, async () => { // 对话流整域一把（方案 §2c：并发后到整组赋值 chat 会覆盖前者）
     const d = domOf(id)
     const messages = [...(d.chat || []), { role: 'user', content: text }]
     // codeBlock 在 withBusy 内 await：开关关闭/无 codemap 返回空串，prompt 形状不变
@@ -1436,7 +1494,7 @@ function askDrill(id, text) {
 }
 function clearDrill(id) {
   if (!confirm(L('清空这个领域的对话？', 'Clear the chat for this domain?'))) return
-  withBusy(async () => { domOf(id).chat = []; await save(); route() })
+  withSave(async () => { domOf(id).chat = []; await save(); route() })
 }
 
 // 再点一次同一个标记就取消；标完只重画列表，当前位置不跳
@@ -1492,33 +1550,42 @@ ${bars(topN(Object.entries(group(m, j => j.brand_scale, () => 1)).map(([k, v]) =
 }
 
 // ---------- 差距详情：概念讲解 + 回答思路 + 追问 ----------
-// 当前打开的是哪条：每次都从 S 里现取，切回前台重新 load 后也不会写到旧对象上
-const curGap = () => { const [, , tid, i] = location.hash.split('/'); return { t: target(tid), g: gapOf(tid, +i) } }
+// 当前打开的是哪条：每次都从 S 里现取，切回前台重新 load 后也不会写到旧对象上。
+// 一次 hash 解析连 tid/gi 一起带回（第 1 期顺手项：genStudy/askGap 原来各自再 split 一次）——锁 key 与防串写共用
+const curGap = () => { const [, , tid, gi] = location.hash.split('/'); return { tid, gi, t: target(tid), g: gapOf(tid, +gi) } }
 
-const genStudy = (force = false) => withBusy(async () => {
-  const { t, g } = curGap()
-  if (!g || (g.study && !force)) return
-  // 竞态修复（第 0 期）：发起时记下这条差距的 tid+i，完成时按 id 现取——生成期间切到别的差距，
-  // 结果不再写进「当前所在」的条目；目标/差距已删则丢弃结果并如实提示（原来误报「AI 返回格式不对」）
-  const [, , tid, gi] = location.hash.split('/')
-  const r = await askJSON(P.study, `${P.material(t)}\n\n<要求>${g.requirement}</要求>\n<简历证据>${g.evidence || '无'}</简历证据>\n<追问>${g.probe}</追问>`)
-  const fresh = gapOf(tid, +gi)
-  if (!fresh) return alert(L('这条差距在生成期间被删除了，学习资料已丢弃', 'This requirement was deleted while generating — the study material was discarded'))
-  if (!Array.isArray(r.concepts)) throw new Error(L('AI 返回格式不对，再试一次', 'AI returned an unexpected format, try again'))
-  fresh.study = { concepts: r.concepts, approach: r.approach }
-  await save()
-  route()
-})
+const genStudy = (force = false) => {
+  const c = curGap() // key、防串写、prompt 三用：发起时刻一次取齐
+  return withBusy(`gap:${c.tid}:${c.gi}`, async () => { // 学习资料与问答同条互斥：同一条差距上两个写者必串
+    const { t, g } = c
+    if (!g || (g.study && !force)) return
+    // 竞态修复（第 0 期）：完成时按 tid+i 现取——生成期间切到别的差距，结果不再写进「当前所在」的条目；
+    // 目标/差距已删则丢弃结果并如实提示（原来误报「AI 返回格式不对」）
+    const r = await askJSON(P.study, `${P.material(t)}\n\n<要求>${g.requirement}</要求>\n<简历证据>${g.evidence || '无'}</简历证据>\n<追问>${g.probe}</追问>`)
+    const fresh = gapOf(c.tid, +c.gi)
+    if (!fresh) return alert(L('这条差距在生成期间被删除了，学习资料已丢弃', 'This requirement was deleted while generating — the study material was discarded'))
+    if (!Array.isArray(r.concepts)) throw new Error(L('AI 返回格式不对，再试一次', 'AI returned an unexpected format, try again'))
+    fresh.study = { concepts: r.concepts, approach: r.approach }
+    await save()
+    route()
+  })
+}
 
-function askGap(text = $('#answer').value.trim()) {
-  if (!text || busy) return
-  withBusy(async () => {
-    const { t, g } = curGap()
-    // 竞态修复同 genStudy：发起时记 tid+i，完成时按 id 现取——切到别的差距不串写；已删则丢弃并如实提示
-    const [, , tid, gi] = location.hash.split('/')
+function askGap(q) {
+  const fromBox = q === undefined // 无参调用=输入框发送；askConcept/askPreset 传预设文本，不动输入框
+  const text = fromBox ? $('#answer')?.value.trim() : q
+  if (!text) return
+  const c = curGap() // 同 genStudy：一次解析，key+防串写+prompt 共用
+  const why = lockWhy(`gap:${c.tid}:${c.gi}`) // 先判后清：拒了输入原样保留
+  if (why) return toast(why)
+  const el = fromBox ? $('#answer') : null
+  if (el) { el.value = ''; grow(el) } // 发送即清空（去锁后防双击双条）：第二击读到空串自然无内容可发
+  withBusy(`gap:${c.tid}:${c.gi}`, async () => {
+    const { t, g } = c
+    // 竞态修复同 genStudy：完成时按 id 现取——切到别的差距不串写；已删则丢弃并如实提示
     const messages = [...(g.chat || []), { role: 'user', content: text }]
     const reply = await chat(P.tutor(t, g), messages)
-    const fresh = gapOf(tid, +gi)
+    const fresh = gapOf(c.tid, +c.gi)
     if (!fresh) return alert(L('这一条在回答期间被删除了，回答已丢弃', 'This requirement was deleted while answering — the reply was discarded'))
     fresh.chat = [...messages, { role: 'assistant', content: reply }]
     await save()
@@ -1532,7 +1599,7 @@ const askPreset = k => k === 2 ? $('#answer').focus() : askGap(ASKS()[k])
 
 function clearGapChat() {
   if (!confirm(L('清空这一条的对话记录？', 'Clear the chat for this requirement?'))) return
-  withBusy(async () => {
+  withSave(async () => {
     curGap().g.chat = []
     await save()
     route()
@@ -1561,11 +1628,13 @@ function renderChat() {
 
 function sendAnswer() {
   const text = $('#answer').value.trim()
-  if (!text || busy) return
+  if (!text) return
+  const why = lockWhy('iv') // 沉浸单飞（决策 4）：上一问还在答或已满 3 并发——先判后清，输入不丢
+  if (why) return toast(why)
   $('#answer').value = ''
   iv.messages.push({ role: 'user', content: text })
   renderChat()
-  withBusy(async () => {
+  withBusy('iv', async () => {
     const reply = await chat(P.interviewer(iv.t), iv.messages)
     iv.messages.push({ role: 'assistant', content: reply })
     renderChat()
@@ -1576,7 +1645,7 @@ function sendAnswer() {
 function endInterview() {
   if (iv.messages.length < 3) return alert(L('至少答一轮再结束', 'Answer at least one round before ending'))
   stopVoice()
-  withBusy(async () => {
+  withBusy('iv', async () => { // 与 sendAnswer 同把锁：回答在途时结束会拿到不完整记录——拒绝并提示（原来静默无反馈）
     const transcript = iv.messages.map(m => (m.role === 'user' ? L('候选人', 'Candidate') : L('面试官', 'Interviewer')) + L('：', ': ') + m.content).join('\n')
     iv.review = await askJSON(P.review(iv.t), transcript)
     $('#controls').hidden = true
@@ -1587,7 +1656,7 @@ function endInterview() {
   })
 }
 
-const saveSession = rating => withBusy(async () => {
+const saveSession = rating => withSave(async () => {
   // 没答好的条目记一笔：g.failed 次数 + 最近时间，岗位页上会标「模拟没答好」，提示去重练
   const missed = String(txt(iv.review?.missed) || '').split('\n').map(x => x.trim()).filter(Boolean)
   for (const name of missed) {
@@ -1641,7 +1710,9 @@ addEventListener('hashchange', route)
 // 只有首页重新渲染：其他页可能正填着表单（切出去复制 JD 再回来）
 const onHome = () => !location.hash || location.hash === '#/'
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || busy) return
+  // 回前台盲拉守卫（第 1 期重写）：在途 AI 任务或待写保存非空就跳过本次拉取——拉回来的整份 state
+  // 会覆盖内存里还没落盘的变更（第 0 期 save 串行化的另一半）。等下一次回前台或手动刷新再对齐
+  if (document.visibilityState !== 'visible' || busyM.size || saveN > 0) return
   load().then(() => { if (onHome()) route() })
   // jobs 体积大且只读：新鲜期内（JOBS_FRESH_MIN，默认 10 分钟）不重复拉；state 小且怕覆盖，每次都拉。
   // 手动整页刷新不走这里（启动路径总是拉），不受限制。

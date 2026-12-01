@@ -169,6 +169,12 @@
          border: 2px solid var(--line); border-top-color: var(--accent); animation: bspin .8s linear infinite; }
   @keyframes bspin { to { transform: rotate(360deg); } }
   #busybar b { font-variant-numeric: tabular-nums; }
+  #toast { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(8px);
+           z-index: 25; max-width: 86%; padding: 10px 16px; border-radius: 999px; background: var(--bar);
+           -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid var(--line);
+           font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.15); opacity: 0; visibility: hidden;
+           transition: opacity .2s, transform .2s, visibility .2s; pointer-events: none; } /* 忙锁拒绝提示（第 1 期）：压过 busybar(20)、不盖 pin 讲解(30) */
+  #toast.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
   .loading { display: grid; place-items: center; gap: 12px; padding: 56px 0; opacity: .85; }
   .loading .spin { width: 24px; height: 24px; border-width: 3px; }
 </style>
