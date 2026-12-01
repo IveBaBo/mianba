@@ -161,9 +161,21 @@
   #busybar { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 20;
              display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px;
              background: var(--bar); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
-             border: 1px solid var(--line); font-size: 15px; pointer-events: none;
+             border: 1px solid var(--line); font-size: 15px; pointer-events: auto; cursor: pointer;
              box-shadow: 0 4px 16px rgba(0,0,0,.15); opacity: 0; visibility: hidden;
-             transform: translateX(-50%) translateY(8px); transition: opacity .2s, transform .2s, visibility .2s; }
+             transform: translateX(-50%) translateY(8px); transition: opacity .2s, transform .2s, visibility .2s; } /* 第 2 期：busybar 变可点（展开任务面板），药丸区不再穿透 */
+  #busybar .chev { opacity: .5; font-size: 12px; }
+  #busypanel { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom));
+               z-index: 21; min-width: 250px; max-width: 86%; padding: 4px; border-radius: 14px;
+               background: var(--bar); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+               border: 1px solid var(--line); box-shadow: 0 4px 24px rgba(0,0,0,.2); font-size: 14px; } /* 轻任务面板：压 busybar(20)、让 toast/notify(25) 与 pin 讲解(30) */
+  #busypanel .phead { padding: 6px 10px 2px; font-weight: 600; }
+  #busypanel .psec { padding: 8px 10px 2px; opacity: .55; font-size: 12px; }
+  #busypanel .prow { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; }
+  #busypanel .prow b { margin-left: auto; padding-left: 12px; font-weight: 400; opacity: .7; font-variant-numeric: tabular-nums;
+                       max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #busypanel .prow .spin { width: 12px; height: 12px; border-width: 1.5px; }
+  #busypanel .prow.bad b { color: var(--bad); opacity: .9; }
   body.busy #busybar { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
   .spin { width: 16px; height: 16px; border-radius: 50%; flex: none;
          border: 2px solid var(--line); border-top-color: var(--accent); animation: bspin .8s linear infinite; }
@@ -175,6 +187,14 @@
            font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.15); opacity: 0; visibility: hidden;
            transition: opacity .2s, transform .2s, visibility .2s; pointer-events: none; } /* 忙锁拒绝提示（第 1 期）：压过 busybar(20)、不盖 pin 讲解(30) */
   #toast.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
+  #notify { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translateX(-50%) translateY(8px);
+            z-index: 25; max-width: 86%; padding: 10px 16px; border-radius: 999px; background: var(--bar);
+            -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid var(--line); border-left-width: 4px;
+            font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.15); opacity: 0; visibility: hidden; cursor: pointer;
+            transition: opacity .2s, transform .2s, visibility .2s; } /* 任务通知（第 2 期）：手点消失（有跳转则顺带跳 doneHash）；成功绿失败红看左边条 */
+  #notify.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
+  #notify.ok { border-left-color: var(--ok); }
+  #notify.bad { border-left-color: var(--bad); }
   .loading { display: grid; place-items: center; gap: 12px; padding: 56px 0; opacity: .85; }
   .loading .spin { width: 24px; height: 24px; border-width: 3px; }
 </style>
@@ -189,7 +209,7 @@
 </nav>
 <div id=selbar><button class="chip" data-i=explain onclick="explainTerm(selInfo.term, selInfo.src, selInfo.ctx)">📖 讲解</button><button class="chip" data-i=note onclick="noteTerm(selInfo.term, '', selInfo.src)">📒 记笔记</button></div>
 <div id=sheet></div>
-<div id=busybar><span class=spin></span><span id=busylabel>AI 思考中</span> <b id=busysec></b></div>
+<div id=busybar onclick="togglePanel()"><span class=spin></span><span id=busylabel>AI 思考中</span> <b id=busysec></b><span class=chev>▾</span></div>
 <script src="/app.js"></script>
 </body>
 </html>

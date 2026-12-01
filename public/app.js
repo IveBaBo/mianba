@@ -11,8 +11,10 @@ const txt = v => Array.isArray(v) ? v.join('\n') : v // AI 偶尔把字符串字
 // iv（模拟面试——沉浸单飞，决策 4：第 3 期再议）
 let busyM = new Map() // key → { t0, label }
 let busy = false // 兼容镜像：= 在途 AI 任务非空。busybar 可见性与外部观测（例池 harness/控制台）沿用；锁逻辑一律走 busyM
+let busyDone = [] // 最近完成（第 2 期任务面板，内存级）：新在后，只留 3 条；刷新即丢——结果本体已随 save 落 S
+let panelOpen = false // 轻任务面板开合态：busybar 点击展开，busyM 清空自动收
 const MAX_AI = 3 // 并发上限（方案决策 1/2 推荐值）：server 零频控，前端把「同时长跑」限在 3
-let busyTick = null // busybar 唯一秒表：多任务时计「最长在途任务」已跑秒数
+let busyTick = null // busybar 唯一秒表：多任务时计「最长在途任务」已跑秒数；面板开着时顺带每秒重画（各行各自计时）
 let saveN = 0 // 在途纯保存计数（withSave）：回前台盲拉守卫用——待写变更没落盘前不拉 state 覆盖内存
 
 // ---------- 主题：默认跟随系统，可手动锁定深/浅 ----------
@@ -97,7 +99,7 @@ function explainTerm(term, src, ctx) {
     S.explains.push(rec)
     showSheet(rec)
     await save()
-  })
+  }, { doneHash: location.hash || '#/' }) // 异页完成：sheet 虽全局弹出，toast 补「查看」跳回划词处
 }
 
 // pin：固定期间讲解区不收起、层级最上，拖到哪儿就停哪儿；取消 pin 回默认底部
@@ -191,7 +193,7 @@ async function deepExplain(btn, id) {
         else btn.outerHTML = deepFold(rec, true)
       }
     }
-  })
+  }, { doneHash: location.hash || '#/' }) // 异页完成（历史页/别的页发起）：折叠挂 rec.deep，通知跳回发起页即见
 }
 
 function noteTerm(term, explain, src) {
@@ -307,6 +309,24 @@ function toast(msg) {
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => { t?.classList?.remove('show') }, 2600)
 }
+// 任务通知（第 2 期）：toast 的富兄弟——成功绿/失败红、可点（有跳转目标则点掉顺带跳 doneHash）、
+// 自动消失（成功约 5 秒/失败 7 秒——错误要留点读的时间）+ 手点消失。与轻提示 #toast 分离互不抢道：
+// 拒绝提示短促非交互，完成通知是「知道了」的入口。z 层 25：压 busybar(20)/面板(21)，仍让 pin 讲解(30)
+let notifyTimer = null
+function notify(kind, html, hash, ms) {
+  let t = $('#notify')
+  if (!t) { t = document.createElement('div'); t.id = 'notify'; document.body.appendChild(t) }
+  t.className = kind + (hash ? ' go' : '')
+  t.innerHTML = html
+  t.onclick = () => { clearTimeout(notifyTimer); t.classList.remove('show'); if (hash) location.hash = hash }
+  t.classList.add('show')
+  clearTimeout(notifyTimer)
+  notifyTimer = setTimeout(() => { t?.classList?.remove('show') }, ms || (kind === 'bad' ? 7000 : 5000))
+}
+// 通知文案（i18n）：成功「✅ 任务名完成 · 查看」（有跳转目标才带「查看」）；失败红条给原因（截 120 字防挤爆）
+const notifyHTML = t => t.ok
+  ? `✅ ${esc(t.label)}${L('完成', ' done')}${t.jump ? L(' · 查看', ' · View') : ''}`
+  : `❌ ${esc(t.label)}${L('失败：', ' failed: ')}${esc(String(t.msg).slice(0, 120))}`
 // busybar 聚合显示：1 个任务照旧「AI 思考中 + 秒数」；≥2 个「AI 任务 N 个」；秒数 = 最长在途任务已跑秒数。
 // body.busy 只控可见性、不吞点击（CSS 本就不禁交互，现状保持）
 function renderBusy() {
@@ -318,18 +338,65 @@ function renderBusy() {
   if (busyM.size) busyTick = setInterval(() => {
     const el = $('#busysec')
     if (el && busyM.size) el.textContent = Math.round((Date.now() - Math.min(...[...busyM.values()].map(x => x.t0))) / 1000) + ' s'
+    if (panelOpen) renderPanel() // 面板开着：每秒重画一次（在途行各自计时；行内无输入态，整段重建零副作用）
   }, 1000)
+  if (!busyM.size) panelOpen = false // 任务清空 busybar 隐藏，面板跟着收
+  renderPanel()
 }
-// withBusy(key, fn)（第 1 期重写）：per-target 锁。同 key 拒绝并提示（不排队）；不同 key 并行；
-// 返回 Promise<true>=已受理（完成时落定）| false=已拒绝（立刻落定）
-async function withBusy(key, fn) {
+// 轻任务面板（第 2 期，内存级）：busybar 点击展开——在途列表（各自计时）+ 最近完成 3 条。
+// 纯展示：不碰 state、不碰 server；刷新即丢可接受（结果本体已随 save 落库，回看走各内容页/历史页）。
+// 受理布尔消费（第 1 期留观 2 销账）：面板生命周期只登记 withBusy 受理成功（true）的任务——
+// 被拒调用（false）零痕迹，返回值契约自此成为面板的正确性依赖
+function togglePanel() { panelOpen = !panelOpen; renderPanel() }
+function renderPanel() {
+  const p = $('#busypanel')
+  if (!panelOpen) { p?.remove(); return }
+  const runs = [...busyM.values()].map(d =>
+    `<div class="prow"><span class="spin"></span>${esc(d.label)}<b>${Math.round((Date.now() - d.t0) / 1000)} s</b></div>`).join('')
+  const done = busyDone.slice(-3).map(t =>
+    `<div class="prow ${t.ok ? 'ok' : 'bad'}">${t.ok ? '✅' : '❌'} ${esc(t.label)}<b>${esc(t.ok ? Math.round(t.ms / 1000) + ' s' : String(t.msg).slice(0, 60))}</b></div>`).join('')
+  const el = p || (n => (n.id = 'busypanel', document.body.appendChild(n), n))(document.createElement('div'))
+  el.innerHTML = `<div class=phead>${L('AI 任务', 'AI tasks')}</div>
+${runs ? `<div class=psec>${L('在跑', 'Running')}</div>${runs}` : ''}
+${done ? `<div class=psec>${L('最近完成', 'Recent')}</div>${done}` : ''}`
+}
+// withBusy(key, fn, meta)（第 1 期锁 + 第 2 期通知）：锁语义照旧——同 key 拒绝不排队、异 key 并行、上限 3。
+// meta = {doneHash}：「查看」跳转目标，缺省=发起页；iv 传 null 关跳转（离开面试页再回去会整场重置，
+// 跳转反而毁数据——类 4 语义第 3 期定）；analyze/genDomainFromTarget 在 fn 内把 doneHash 指向新建的结果页。
+// 完成时比对发起 hash：同页不打扰（就地落地/route 已由各调用方照旧处理）；异页弹通知——成功可点「查看」
+// 跳 doneHash，失败红条替代砸脸 alert（同页失败维持既有 alert 路径）。返回受理布尔（面板据此登记生命周期）
+async function withBusy(key, fn, meta) {
   const why = lockWhy(key)
   if (why) { toast(why); return false }
-  busyM.set(key, { t0: Date.now(), label: busyLabel(key) })
+  const from = location.hash || '#/' // 发起页：完成时同/异页判定基准（离开又回来算同页——落地看得见）
+  const label = busyLabel(key)
+  const t0 = Date.now()
+  // 同/异页判定（第 2 期）：当前在发起页或结果页都算「看得到落地」——analyze/genDomainFromTarget
+  // 的照旧落地就是 fn 末尾自己导航到结果页，那不是「用户离开」，不该再弹通知
+  const here = () => { const h = location.hash || '#/'; const j = meta?.doneHash === undefined ? from : (meta.doneHash || ''); return h === from || (!!j && h === j) }
+  busyM.set(key, { t0, label })
   renderBusy()
-  try { await fn() } catch (e) { alert(e.message) } finally { busyM.delete(key); renderBusy() }
+  let err = null
+  try { await fn() } catch (e) {
+    err = e
+    if (here()) alert(e.message) // 同页失败：既有 alert 路径原样
+  } finally {
+    busyM.delete(key); renderBusy()
+    taskDone({ label, ok: !err, msg: err ? String(err.message || err) : '', ms: Date.now() - t0, from, here: here(),
+      jump: meta?.doneHash === undefined ? from : (meta.doneHash || '') }) // doneHash 完成时现读：fn 内可改向
+  }
   return true
 }
+// 完成销账：面板「最近完成 3 条」+ 异页通知；同页（发起页或结果页）静默——不打扰是本期主诉
+function taskDone(t) {
+  busyDone.push(t)
+  if (busyDone.length > 3) busyDone.splice(0, busyDone.length - 3)
+  renderPanel()
+  if (t.here) return
+  notify(t.ok ? 'ok' : 'bad', notifyHTML(t), t.jump)
+}
+// 当前是否停在某页（含子路径）：完成时补重画只刷自己那页，别把用户正看着的别页重画掉（滚动/表单会丢）
+const onPage = p => { const h = location.hash || '#/'; return h === p || h.startsWith(p + '/') }
 // 纯保存轻包装（16 处无 LLM 操作退出锁体系）：不进锁表、不计数、不限并——AI 任务跑着也能记投递/存简历/删笔记；
 // 只保留错误提示（原 withBusy 的 catch 语义）。saveN 供回前台盲拉守卫（见 visibilitychange）
 async function withSave(fn) {
@@ -368,7 +435,7 @@ async function translateRec(btn, rec, loc) { // loc：调用点定位串（g:/d:
         else btn.outerHTML = transHTML(rec)
       }
     }
-  })
+  }, { doneHash: location.hash || '#/' }) // 译文挂 rec.en 随 state 持久化：异页完成通知跳回该消息所在页即见
 }
 // 各页按钮的数据定位：点击时从 S 现取（切页/重载后仍指向最新对象）；第三参 = trans 锁的调用点 key
 const trGapMsg = (btn, i) => { const c = curGap(); return translateRec(btn, c.g?.chat?.[i], `g:${c.tid}:${c.gi}:${i}`) }
@@ -439,7 +506,7 @@ async function answerDrill(btn, id, i) {
         else btn.outerHTML = ansFold(m)
       }
     }
-  })
+  }, { doneHash: '#/d/' + id }) // 参考答案挂 m.answer：异页完成通知跳回领域页对话流即见
 }
 
 // ---------- Prompts ----------
@@ -1136,7 +1203,10 @@ function route() {
 // ---------- 动作 ----------
 async function importPDF(file) {
   if (!file) return
-  withBusy('pdf', async () => { // 类 4「半处」：纯内存填充不落 S，但解析要拉 pdfjs 且可被点多次——先保单飞串行，第 3 期随面试页一起再议
+  withBusy('pdf', async () => { // 类 4「半处」：纯内存填充不落 S，但解析要拉 pdfjs 且可被点多次——先保单飞串行，第 3 期随面试页一起再议。
+    // 解析完成时若已离开简历页：内容无处落地——改 throw 走 withBusy 失败通道（第 2 期）：异页弹红条
+    // 如实报丢弃（点击跳回 #/resume 重试）、不再砸脸 alert；同页必不触发（输入框在才选得到文件）。
+    // 绝不报「成功」：成功通知会指向一个空文本框，等于撒谎
     const base = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/'
     const pdfjs = await import(base + 'pdf.min.mjs')
     pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.mjs'
@@ -1149,9 +1219,9 @@ async function importPDF(file) {
     if (!text) throw new Error(L('PDF 里没抽到文字（可能是扫描件），直接粘贴文字吧', 'No text extracted from this PDF (probably a scan) — paste the text directly instead'))
     // 解析完成时用户可能已离开简历页：元素不在就如实提示丢弃，别对 null 赋值炸掉
     const el = $('#resume')
-    if (!el) return alert(L('PDF 已解析完，但你已离开简历页，内容没有填入——请回到简历页重新导入', 'The PDF was parsed but you have left the resume page, so it was not filled in — go back to the resume page and import it again'))
+    if (!el) throw new Error(L('PDF 已解析完，但你已离开简历页，内容没有填入——请回到简历页重新导入', 'The PDF was parsed but you have left the resume page, so it was not filled in — go back to the resume page and import it again'))
     el.value = text
-  })
+  }, { doneHash: '#/resume' })
 }
 
 const saveResume = () => withSave(async () => {
@@ -1164,44 +1234,45 @@ function analyze() {
   const [company, role, jd] = ['#company', '#role', '#jd'].map(s => $(s).value.trim())
   if (!company || !role || !jd) return alert(L('公司、岗位、JD 都要填', 'Company, role and JD are all required'))
   const [, page, jobId] = location.hash.split('/') // 从岗位雷达建的，记下来源岗位
+  const from = location.hash || '#/' // 发起页：完成时已离开就不再强制拽人跳转，通知「查看」可跳
+  const t = { id: crypto.randomUUID(), company, role, jd, gaps: [], tailored: '', intel: '', sessions: [],
+    ...(page === 'new' && jobId && { jobId: decodeURIComponent(jobId) }) }
+  // 建目标即投递事实：stages 直接落 applied 首条；带来源岗位的连带把雷达标记置 applied（star/skip 覆盖）
+  t.stages = [{ s: 'applied', at: bjNow() }]
   withBusy('analyze', async () => { // 固定 key：建目标无 tid 可挂，双击「分析差距」只发一次 LLM、只建一个目标
-    const t = { id: crypto.randomUUID(), company, role, jd, gaps: [], tailored: '', intel: '', sessions: [],
-      ...(page === 'new' && jobId && { jobId: decodeURIComponent(jobId) }) }
-    // 建目标即投递事实：stages 直接落 applied 首条；带来源岗位的连带把雷达标记置 applied（star/skip 覆盖）
-    t.stages = [{ s: 'applied', at: bjNow() }]
     const r = await askJSON(P.gaps, P.material(t))
     t.gaps = r.gaps
     t.domains = String(txt(r.domains) || '').split('\n').map(x => x.trim().replace(/^[-•\d.、]+\s*/, '')).filter(Boolean).slice(0, 6)
     S.targets.push(t)
     if (t.jobId) { S.jobMarks ??= {}; S.jobMarks[t.jobId] = { s: 'applied', at: bjNow() } }
     await save()
-    location.hash = '#/t/' + t.id
-  })
+    if ((location.hash || '#/') === from) location.hash = '#/t/' + t.id // 同页照旧直达结果页
+  }, { doneHash: '#/t/' + t.id })
 }
 
 const tailor = id => withBusy('t:' + id, async () => {
   const t = target(id)
   // P2-2'：简历改写+改动说明实测约 2800-3000 token，默认 2048 必截断 → 提到 8192；
-  // 截断不入库：半截简历不覆盖旧版，提示重试
+  // 截断不入库：半截简历不覆盖旧版，提示重试（第 2 期改 throw 走 withBusy 失败通道：同页 alert 照旧，异页红条不砸脸）
   const r = await chatFull(P.tailor, [{ role: 'user', content: P.material(t) }], { max_tokens: 8192 })
-  if (r.truncated) return alert(L('定制简历生成被截断，已保留原有版本，请重试', 'The tailored resume got truncated — the previous version is kept, please retry'))
+  if (r.truncated) throw new Error(L('定制简历生成被截断，已保留原有版本，请重试', 'The tailored resume got truncated — the previous version is kept, please retry'))
   t.tailored = r.content
   await save()
   route()
-})
+}, { doneHash: '#/t/' + id }) // 定制版挂 t.tailored：异页完成通知跳回岗位页折叠块即见
 
 function addIntel(id) {
   const raw = $('#intel')?.value.trim()
   if (!raw) return alert(L('先粘贴面经原文', 'Paste the interview-experience text first'))
   withBusy('t:' + id, async () => {
     const t = target(id)
-    // P2-2'：intel 是追加式累积，半截摘要一旦入库就永久污染 → 截断不并入，提示重试
+    // P2-2'：intel 是追加式累积，半截摘要一旦入库就永久污染 → 截断不并入，提示重试（同 tailor 第 2 期改 throw）
     const r = await chatFull(P.intel(t), [{ role: 'user', content: raw }])
-    if (r.truncated) return alert(L('面经提炼被截断，这段没有并入情报，请重试', 'The digest got truncated — nothing was appended to the intel, please retry'))
+    if (r.truncated) throw new Error(L('面经提炼被截断，这段没有并入情报，请重试', 'The digest got truncated — nothing was appended to the intel, please retry'))
     t.intel = t.intel ? t.intel + '\n\n' + r.content : r.content
     await save()
     route()
-  })
+  }, { doneHash: '#/t/' + id })
 }
 
 const copyTailored = id => navigator.clipboard.writeText(target(id).tailored).then(() => alert(L('已复制', 'Copied')))
@@ -1331,7 +1402,7 @@ const genNoteExplain = id => withBusy('note:' + id, async () => {
     [{ role: 'user', content: `${L('概念', 'Concept')}: ${n.term}\n${L('来源', 'Source')}: ${n.src || ''}${projectsBlock()}` }])
   await save()
   route()
-})
+}, { doneHash: '#/nr/' + id }) // 讲解挂 n.explain：异页完成通知跳回复习卡即见
 
 const saveNoteNote = id => withSave(async () => {
   noteOf(id).note = $(`#nte-${id}`).value.trim()
@@ -1402,7 +1473,7 @@ function detectDomains(tid) {
     t.domains = r.split('\n').map(x => x.trim().replace(/^[-•\d.、]+\s*/, '')).filter(Boolean).slice(0, 6)
     await save()
     route()
-  })
+  }, { doneHash: '#/t/' + tid })
 }
 
 // 卡生成走不带锁的 genDomainCardInner：genDomainFromTarget 自己持 card:from 锁，内层再包一层会同键自拒
@@ -1412,19 +1483,22 @@ const genDomainCardInner = async (id) => {
     { max_tokens: 24576, temperature: 0.4, reasoning_effort: 'high' })
   d.quiz = quizOf(d.facts)
   await save()
+  if (onPage('#/d/' + id)) route() // 第 1 期已知缺口补上：同页完成重画领域页（快速概览/考我区立即可见）；异页不硬刷——重画会重置用户在别页的滚动与表单，走完成通知
 }
 
-const genDomainCard = id => withBusy('card:' + id, () => genDomainCardInner(id))
+const genDomainCard = id => withBusy('card:' + id, () => genDomainCardInner(id), { doneHash: '#/d/' + id })
 
-const genDomainFromTarget = (tid, i) => withBusy(`card:from:${tid}:${i}`, async () => { // key 挂目标槽位而非新领域 id：双击同一「生成知识卡」按钮两次命中同一把锁（每次 randomUUID 都不同，挂 id 挡不住）
-  const t = target(tid)
-  S.domains ??= []
-  const d = { id: crypto.randomUUID(), name: t.domains[i], facts: '', quiz: '', chat: [] }
-  S.domains.push(d)
-  await save()
-  await genDomainCardInner(d.id)
-  location.hash = '#/d/' + d.id
-})
+const genDomainFromTarget = (tid, i) => { // key 挂目标槽位而非新领域 id：双击同一「生成知识卡」按钮两次命中同一把锁（每次 randomUUID 都不同，挂 id 挡不住）
+  const t = target(tid), from = location.hash || '#/'
+  const d = { id: crypto.randomUUID(), name: t.domains[i], facts: '', quiz: '', chat: [] } // 先建后锁：doneHash 可 upfront 指向结果页
+  return withBusy(`card:from:${tid}:${i}`, async () => {
+    S.domains ??= []
+    S.domains.push(d)
+    await save()
+    await genDomainCardInner(d.id)
+    if ((location.hash || '#/') === from) location.hash = '#/d/' + d.id // 同页照旧直达新领域页；已离开不拽人——通知「查看」可跳
+  }, { doneHash: '#/d/' + d.id })
+}
 
 const addDomain = () => withSave(async () => {
   const name = $('#dname').value.trim()
@@ -1452,7 +1526,7 @@ const genOutline = id => withBusy('card:' + id, async () => { // facts/大纲/�
   d.outline = r.sections.map(x => ({ t: String(x.t).slice(0, 40) }))
   await save()
   route()
-})
+}, { doneHash: '#/d/' + id }) // 大纲挂 d.outline：异页完成通知跳回领域页即见
 
 const genSection = (id, i) => withBusy('card:' + id, async () => { // 同域互斥（同 genOutline）；不同节本可并行，但同域小节写的是同一个 d.sections——保守一把锁
   const d = domOf(id)
@@ -1463,7 +1537,7 @@ const genSection = (id, i) => withBusy('card:' + id, async () => { // 同域互�
   d.sections[i] = { content, at: new Date().toISOString() }
   await save()
   route()
-})
+}, { doneHash: `#/ds/${id}/${i}` }) // 小节挂 d.sections[i]：异页完成通知跳到该节页即见
 
 function drillSection(id, i) {
   const d = domOf(id), sec = d.sections?.[i]
@@ -1490,7 +1564,7 @@ function askDrill(id, text) {
     await save()
     route()
     $('#chat')?.lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' }) // 已导航离开（#chat 不在）就跳过滚动，别炸
-  })
+  }, { doneHash: '#/d/' + id }) // 对话流落 d.chat：异页完成通知跳回领域页即见
 }
 function clearDrill(id) {
   if (!confirm(L('清空这个领域的对话？', 'Clear the chat for this domain?'))) return
@@ -1568,7 +1642,7 @@ const genStudy = (force = false) => {
     fresh.study = { concepts: r.concepts, approach: r.approach }
     await save()
     route()
-  })
+  }, { doneHash: `#/g/${c.tid}/${c.gi}` }) // 学习资料挂 g.study：异页完成通知跳回该条差距页即见
 }
 
 function askGap(q) {
@@ -1591,7 +1665,7 @@ function askGap(q) {
     await save()
     route()
     $('#chat')?.lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' }) // 已导航离开（#chat 不在）就跳过滚动，别炸
-  })
+  }, { doneHash: `#/g/${c.tid}/${c.gi}` }) // 回答落 g.chat：异页完成通知跳回该条差距页即见
 }
 const grow = el => { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 180) + 'px' }
 const askConcept = k => askGap(L(`详细讲讲「${curGap().g.study.concepts[k].name}」：原理、和这道追问的关系、面试官常见的深挖点。`, `Explain "${curGap().g.study.concepts[k].name}" in depth: how it works, how it relates to this follow-up, and where interviewers typically dig deeper.`))
@@ -1621,9 +1695,11 @@ function startInterview(t) {
 const noTransEN = m => langState() === 'en' && m.content === P.greeting()
 
 function renderChat() {
-  $('#chat').innerHTML = iv.messages.map((m, i) =>
+  const box = $('#chat')
+  if (!box) return // 已离开面试页：不炸（回来 startInterview 会整场重置——类 4 语义第 3 期定，本期先静默收内存）
+  box.innerHTML = iv.messages.map((m, i) =>
     `<div class="msg ${m.role === 'assistant' ? 'assistant md' : m.role}" ${m.role === 'assistant' ? `onclick="speak(iv.messages[${i}].content)"` : ''}>${m.role === 'assistant' ? md(m.content) + (noTransEN(m) ? '' : transHTML(m, `trIvMsg(this, ${i})`)) : esc(m.content)}</div>`).join('')
-  $('#answer').scrollIntoView({ block: 'end' })
+  $('#answer')?.scrollIntoView({ block: 'end' })
 }
 
 function sendAnswer() {
@@ -1637,9 +1713,8 @@ function sendAnswer() {
   withBusy('iv', async () => {
     const reply = await chat(P.interviewer(iv.t), iv.messages)
     iv.messages.push({ role: 'assistant', content: reply })
-    renderChat()
-    speak(reply)
-  })
+    if ($('#chat')) { renderChat(); speak(reply) } // 已离开面试页：不重画不朗读（隔着页面突然出声=打扰），静默收进 iv 内存
+  }, { doneHash: null }) // doneHash=null 关跳转：面试页 hash 回去会 startInterview 整场重置，通知只报完成不引跳
 }
 
 function endInterview() {
@@ -1648,12 +1723,15 @@ function endInterview() {
   withBusy('iv', async () => { // 与 sendAnswer 同把锁：回答在途时结束会拿到不完整记录——拒绝并提示（原来静默无反馈）
     const transcript = iv.messages.map(m => (m.role === 'user' ? L('候选人', 'Candidate') : L('面试官', 'Interviewer')) + L('：', ': ') + m.content).join('\n')
     iv.review = await askJSON(P.review(iv.t), transcript)
-    $('#controls').hidden = true
-    $('#review').innerHTML = `<h2>${L('复盘', 'Debrief')}</h2>${reviewHTML(iv.review, true)}
+    const ctl = $('#controls'), rev = $('#review')
+    if (ctl) ctl.hidden = true
+    if (rev) { // 已离开面试页：复盘只留 iv 内存（回来即重置，第 3 期定语义），别对 null 赋值炸掉
+      rev.innerHTML = `<h2>${L('复盘', 'Debrief')}</h2>${reviewHTML(iv.review, true)}
 <p>${L('自评这一轮后保存：', 'Rate this round to save:')}</p>${[1, 2, 3, 4, 5].map(n => `<button onclick="saveSession(${n})">${'★'.repeat(n)}</button>`).join('')}
 <button class=danger onclick="location.hash='#/t/${iv.t.id}'">${L('丢弃', 'Discard')}</button>`
-    $('#review').scrollIntoView()
-  })
+      rev.scrollIntoView()
+    }
+  }, { doneHash: null }) // 同 sendAnswer：关跳转只报完成
 }
 
 const saveSession = rating => withSave(async () => {
