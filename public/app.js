@@ -1349,7 +1349,7 @@ const tailor = id => withBusy('t:' + id, async () => {
   if (r.truncated) throw new Error(L('定制简历生成被截断，已保留原有版本，请重试', 'The tailored resume got truncated — the previous version is kept, please retry'))
   t.tailored = r.content
   await save()
-  route()
+  if (onPage('#/t/' + id)) route() // L2：同页才重画（异页整页重画会滚回顶/丢未存草稿），回看走完成通知
 }, { doneHash: '#/t/' + id }) // 定制版挂 t.tailored：异页完成通知跳回岗位页折叠块即见
 
 function addIntel(id) {
@@ -1362,7 +1362,7 @@ function addIntel(id) {
     if (r.truncated) throw new Error(L('面经提炼被截断，这段没有并入情报，请重试', 'The digest got truncated — nothing was appended to the intel, please retry'))
     t.intel = t.intel ? t.intel + '\n\n' + r.content : r.content
     await save()
-    route()
+    if (onPage('#/t/' + id)) route() // L2 同页才重画：#intel 草稿在异页重画下必丢
   }, { doneHash: '#/t/' + id })
 }
 
@@ -1492,7 +1492,7 @@ const genNoteExplain = id => withBusy('note:' + id, async () => {
   n.explain = await chat('你是资深架构师和面试辅导。用 2-4 句话通俗讲解给出的概念，最后单独一行「面试视角：」给一句要点，尽量带一个量级参照。简洁，中文。',
     [{ role: 'user', content: `${L('概念', 'Concept')}: ${n.term}\n${L('来源', 'Source')}: ${n.src || ''}${projectsBlock()}` }])
   await save()
-  route()
+  if (onPage('#/nr/' + id)) route() // L2 同页才重画
 }, { doneHash: '#/nr/' + id }) // 讲解挂 n.explain：异页完成通知跳回复习卡即见
 
 const saveNoteNote = id => withSave(async () => {
@@ -1563,7 +1563,7 @@ function detectDomains(tid) {
     const r = await chat('从下面的 JD 提取 3-6 个业务领域名（如：支付结算、订单履约、身份权限、库存调度、风控、数据同步、营销优惠）。每行一个，只写领域名，不要编号和解释。', [{ role: 'user', content: t.jd }])
     t.domains = r.split('\n').map(x => x.trim().replace(/^[-•\d.、]+\s*/, '')).filter(Boolean).slice(0, 6)
     await save()
-    route()
+    if (onPage('#/t/' + tid)) route() // L2 同页才重画
   }, { doneHash: '#/t/' + tid })
 }
 
@@ -1616,7 +1616,7 @@ const genOutline = id => withBusy('card:' + id, async () => { // facts/大纲/�
   if (!Array.isArray(r.sections) || !r.sections.length) throw new Error(L('大纲格式不对，再试一次', 'Unexpected outline format, try again'))
   d.outline = r.sections.map(x => ({ t: String(x.t).slice(0, 40) }))
   await save()
-  route()
+  if (onPage('#/d/' + id)) route() // L2 同页才重画
 }, { doneHash: '#/d/' + id }) // 大纲挂 d.outline：异页完成通知跳回领域页即见
 
 const genSection = (id, i) => withBusy('card:' + id, async () => { // 同域互斥（同 genOutline）；不同节本可并行，但同域小节写的是同一个 d.sections——保守一把锁
@@ -1627,7 +1627,7 @@ const genSection = (id, i) => withBusy('card:' + id, async () => { // 同域互�
   d.sections ??= {}
   d.sections[i] = { content, at: new Date().toISOString() }
   await save()
-  route()
+  if (onPage(`#/ds/${id}/${i}`)) route() // L2 同页才重画
 }, { doneHash: `#/ds/${id}/${i}` }) // 小节挂 d.sections[i]：异页完成通知跳到该节页即见
 
 function drillSection(id, i) {
@@ -1653,8 +1653,10 @@ function askDrill(id, text) {
     const reply = await chat(P.drill(d, await codeBlock(d.name)), messages)
     domOf(id).chat = [...messages, { role: 'assistant', content: reply }]
     await save()
-    route()
-    $('#chat')?.lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' }) // 已导航离开（#chat 不在）就跳过滚动，别炸
+    if (onPage('#/d/' + id)) { // L2 同页才重画+滚到新消息；异页别重画别页，回看走通知
+      route()
+      $('#chat')?.lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' })
+    }
   }, { doneHash: '#/d/' + id }) // 对话流落 d.chat：异页完成通知跳回领域页即见
 }
 function clearDrill(id) {
@@ -1732,7 +1734,7 @@ const genStudy = (force = false) => {
     if (!Array.isArray(r.concepts)) throw new Error(L('AI 返回格式不对，再试一次', 'AI returned an unexpected format, try again'))
     fresh.study = { concepts: r.concepts, approach: r.approach }
     await save()
-    route()
+    if (onPage(`#/g/${c.tid}/${c.gi}`)) route() // L2 同页才重画；切到别的差距页也不动它（结果在发起条上）
   }, { doneHash: `#/g/${c.tid}/${c.gi}` }) // 学习资料挂 g.study：异页完成通知跳回该条差距页即见
 }
 
@@ -1754,8 +1756,10 @@ function askGap(q) {
     if (!fresh) return alert(L('这一条在回答期间被删除了，回答已丢弃', 'This requirement was deleted while answering — the reply was discarded'))
     fresh.chat = [...messages, { role: 'assistant', content: reply }]
     await save()
-    route()
-    $('#chat')?.lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' }) // 已导航离开（#chat 不在）就跳过滚动，别炸
+    if (onPage(`#/g/${c.tid}/${c.gi}`)) { // L2 同页才重画+滚到新消息；异页别把用户正看的页滚走，回看走通知
+      route()
+      $('#chat')?.lastElementChild?.previousElementSibling?.scrollIntoView({ block: 'start' })
+    }
   }, { doneHash: `#/g/${c.tid}/${c.gi}` }) // 回答落 g.chat：异页完成通知跳回该条差距页即见
 }
 const grow = el => { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 180) + 'px' }
