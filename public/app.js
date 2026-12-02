@@ -1730,7 +1730,8 @@ const genStudy = (force = false) => {
     // 目标/差距已删则丢弃结果并如实提示（原来误报「AI 返回格式不对」）
     const r = await askJSON(P.study, `${P.material(t)}\n\n<要求>${g.requirement}</要求>\n<简历证据>${g.evidence || '无'}</简历证据>\n<追问>${g.probe}</追问>`)
     const fresh = gapOf(c.tid, +c.gi)
-    if (!fresh) return alert(L('这条差距在生成期间被删除了，学习资料已丢弃', 'This requirement was deleted while generating — the study material was discarded'))
+    // L3：改 throw 走 withBusy 失败通道（2026-12-02-03）——异页红条替代全局 alert（与绿条同屏矛盾），同页 alert 语义原样
+    if (!fresh) throw new Error(L('这条差距在生成期间被删除了，学习资料已丢弃', 'This requirement was deleted while generating — the study material was discarded'))
     if (!Array.isArray(r.concepts)) throw new Error(L('AI 返回格式不对，再试一次', 'AI returned an unexpected format, try again'))
     fresh.study = { concepts: r.concepts, approach: r.approach }
     await save()
@@ -1753,7 +1754,8 @@ function askGap(q) {
     const messages = [...(g.chat || []), { role: 'user', content: text }]
     const reply = await chat(P.tutor(t, g), messages)
     const fresh = gapOf(c.tid, +c.gi)
-    if (!fresh) return alert(L('这一条在回答期间被删除了，回答已丢弃', 'This requirement was deleted while answering — the reply was discarded'))
+    // L3 同 genStudy：throw 走失败通知通道
+    if (!fresh) throw new Error(L('这一条在回答期间被删除了，回答已丢弃', 'This requirement was deleted while answering — the reply was discarded'))
     fresh.chat = [...messages, { role: 'assistant', content: reply }]
     await save()
     if (onPage(`#/g/${c.tid}/${c.gi}`)) { // L2 同页才重画+滚到新消息；异页别把用户正看的页滚走，回看走通知
