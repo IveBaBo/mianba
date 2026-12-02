@@ -158,17 +158,17 @@
                   touch-action: none; user-select: none; -webkit-user-select: none; } /* 标题区即拖动手柄 */
   #sheet .shead:active { cursor: grabbing; }
   #sheet .shead .shandle { flex: 1; min-width: 0; }
-  #busybar { position: fixed; left: 50%; bottom: calc(70px + env(safe-area-inset-bottom)); z-index: 20;
+  #busybar { position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); z-index: 20;
              display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px;
              background: var(--bar); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
              border: 1px solid var(--line); font-size: 15px; pointer-events: auto; cursor: pointer; touch-action: none;
              box-shadow: 0 4px 16px rgba(0,0,0,.15); opacity: 0; visibility: hidden;
-             transform: translateX(-50%) translateY(8px); transition: opacity .2s, transform .2s, visibility .2s; } /* 2026-12-01-06：默认位让出 tabbar（原 20px 挡导航）；可拖（touch-action:none 防拖动滚页，Pointer Events 见 bindBusyDrag，拖后 left/top 顶掉本 transform） */
+             transform: translateX(-50%) translateY(8px); transition: opacity .2s, transform .2s, visibility .2s; } /* 2026-12-01-06 让出 tabbar；2026-12-02-03 抬到 90px 让出划词带（selbar/sheet 74px 起，原 70px 相叠）；可拖（touch-action:none 防拖动滚页，Pointer Events 见 bindBusyDrag，拖后 left/top 顶掉本 transform） */
   #busybar .chev { opacity: .5; font-size: 12px; }
-  #busypanel { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(120px + env(safe-area-inset-bottom));
+  #busypanel { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(140px + env(safe-area-inset-bottom));
                z-index: 21; min-width: 250px; max-width: 86%; padding: 4px; border-radius: 14px;
                background: var(--bar); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
-               border: 1px solid var(--line); box-shadow: 0 4px 24px rgba(0,0,0,.2); font-size: 14px; } /* 默认锚在 bar 上方（bar 让位 tabbar 后随调 120px）；bar 拖走后 placePanel 按 bar 矩形现算+方向自适应。压 busybar(20)、让 toast/notify(25) 与 pin 讲解(30) */
+               border: 1px solid var(--line); box-shadow: 0 4px 24px rgba(0,0,0,.2); font-size: 14px; } /* 默认锚在 bar 上方（bar 90px 位随调 140px）；bar 拖走后 placePanel 按 bar 矩形现算+方向自适应。压 busybar(20)、让 toast/notify(25) 与 pin 讲解(30) */
   #busypanel .phead { padding: 6px 10px 2px; font-weight: 600; }
   #busypanel .psec { padding: 8px 10px 2px; opacity: .55; font-size: 12px; }
   #busypanel .prow { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; }
