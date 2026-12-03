@@ -1,4 +1,23 @@
 // 面霸前端：原生 JS，hash 路由，整份状态存服务端。
+// APK 壳桥 glue（第 1 期）：Android WebView 不带 Web Speech API，而 route() 首行就调
+// speechSynthesis.cancel()。壳端已在页面加载时注入同款 shim，这里在脚本最早时机再垫一次
+// （双保险，防注入晚于脚本执行）。Chrome/Safari 有原生 API 时不进此分支——PWA 行为零变化。
+;(function () {
+  const B = window.MianbaBridge
+  if (!B || window.speechSynthesis) return
+  const U = function (t) {
+    this.text = t == null ? '' : String(t)
+    this.lang = 'zh-CN'; this.rate = 1; this.pitch = 1; this.volume = 1; this.voice = null
+    this.onstart = this.onend = this.onerror = null
+  }
+  window.SpeechSynthesisUtterance = U
+  window.speechSynthesis = {
+    pending: false, speaking: false, paused: false,
+    cancel: () => { try { B.ttsStop() } catch {} },
+    speak: u => { try { B.ttsSpeak(u && u.text != null ? String(u.text) : '', (u && u.lang) || 'zh-CN') } catch {} },
+    pause: () => {}, resume: () => {}, getVoices: () => []
+  }
+})()
 const $ = s => document.querySelector(s)
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
 const txt = v => Array.isArray(v) ? v.join('\n') : v // AI 偶尔把字符串字段返回成数组
