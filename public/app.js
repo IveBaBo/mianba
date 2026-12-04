@@ -257,9 +257,29 @@ const cache = {
   read() { try { return JSON.parse(localStorage.getItem(this.k) || 'null') } catch { return null } },
   write(d) { try { localStorage.setItem(this.k, JSON.stringify({ v: CACHE_V, d })) } catch { /* 装满就算了 */ } },
 }
+// state 条件拉取（2026-12-04-01，P1-3'/N8）：内存存上次 200 的 ETag（刷新即丢，不进 localStorage——
+// 缓存里的 S 可能落后服务端，重启后首拉必须无条件 200 对齐）。load 带 If-None-Match，304 空体=服务端
+// 内容没变，直接沿用内存 S：零重解析、零重画、零 body 传输；200 才换 S、记新 ETag、写 localStorage 缓存。
+// 不复用 api()：它无条件 r.json()，304 空体会炸；错误翻译同式（超时/断网/非 2xx 文案与 api() 一字不差）。
+// 返回 false=304（沿用内存），true=200（换新）——切前台据此跳过重画；启动路径首拉无 ETag 恒 200 不受影响
+let stateETag = null
 const load = async () => {
-  S = await api('/api/state')
+  const sig = (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(30_000) : undefined // 老浏览器没这 API 就退回无超时（不炸），同 api()
+  let r
+  try {
+    r = await fetch('/api/state', { ...(stateETag && { headers: { 'If-None-Match': stateETag } }), ...(sig && { signal: sig }) })
+  } catch (e) {
+    throw new Error(e?.name === 'TimeoutError' || e?.name === 'AbortError'
+      ? L('请求超时（', 'Request timed out (') + Math.round(30_000 / 1000) + L(' 秒），请重试', 's) — please retry')
+      : L('网络错误：', 'Network error: ') + (e?.message || e))
+  }
+  if (r.status === 304) return false
+  const j = await r.json()
+  if (!r.ok) throw new Error(j.error || r.statusText)
+  S = j
+  stateETag = (typeof r.headers?.get === 'function' ? r.headers.get('etag') : null) || null // 响应没带头/极老 fetch 无 headers 对象（cm 桩即此类）：置 null 退回无条件拉取，降级不炸
   cache.write({ state: S, jobs: J && J !== false ? J : cache.read()?.d?.jobs })
+  return true
 }
 // save 串行化（「AI思考中」第 0 期安全地基）：并发 fetch 可能走浏览器不同连接、PUT 乱序到达，
 // 后发的旧快照会覆盖先发的新数据。排队链——新 save 排在在途 save 完成后才发下一个 PUT；
@@ -268,7 +288,10 @@ const load = async () => {
 let saveChain = Promise.resolve()
 const save = () => {
   const p = saveChain.then(() => api('/api/state', S, 'PUT')
-    .then(() => { cache.write({ state: S, jobs: J && J !== false ? J : cache.read()?.d?.jobs }) }))
+    .then(() => {
+      stateETag = null // 保存成功即本地 ETag 失效（2026-12-04-01）：下次 GET 不带条件必 200 重新对齐——「PUT 后 GET 必 200」的客户端半边；失败不清（服务端没变，旧 ETag 仍准）
+      cache.write({ state: S, jobs: J && J !== false ? J : cache.read()?.d?.jobs })
+    }))
   saveChain = p.catch(() => {})
   return p
 }
@@ -1911,7 +1934,8 @@ document.addEventListener('visibilitychange', () => {
   // 回前台盲拉守卫（第 1 期重写）：在途 AI 任务或待写保存非空就跳过本次拉取——拉回来的整份 state
   // 会覆盖内存里还没落盘的变更（第 0 期 save 串行化的另一半）。等下一次回前台或手动刷新再对齐
   if (document.visibilityState !== 'visible' || busyM.size || saveN > 0) return
-  load().then(() => { if (onHome()) route() })
+  // 304（fresh=false）零重画：内容没变不重解析不 route；200 才在首页补一次渲染。jobs 走自己的新鲜期（下），互不搭车
+  load().then(fresh => { if (fresh && onHome()) route() })
   // jobs 体积大且只读：新鲜期内（JOBS_FRESH_MIN，默认 10 分钟）不重复拉；state 小且怕覆盖，每次都拉。
   // 手动整页刷新不走这里（启动路径总是拉），不受限制。
   if (Date.now() - jobsAt > JOBS_FRESH_MIN * 60e3)

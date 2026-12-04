@@ -2,6 +2,7 @@
 // 只监听 127.0.0.1，由 `tailscale serve` 提供 HTTPS，tailnet 外访问不到。
 const http = require('http')
 const zlib = require('zlib')
+const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
 
@@ -20,16 +21,27 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 fs.mkdirSync(DATA, { recursive: true })
 
 // 客户端支持 gzip 且压缩有收益时压缩（手机走 tailnet 中继链路慢，1MB 的岗位列表压缩后只有 ~1/5）
-const send = (req, res, code, body, type = 'application/json') => {
+// headers：调用方附加响应头（2026-12-04-01 ETag 走这里），gzip 头最后合入不与其冲突
+const send = (req, res, code, body, type = 'application/json', headers = {}) => {
   const buf = Buffer.from(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body))
   let payload = buf, extra = {}
   if (buf.length > 1024 && /gzip/.test(req.headers['accept-encoding'] || '')) {
     const gz = zlib.gzipSync(buf)
     if (gz.length < buf.length) { payload = gz; extra = { 'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding' } }
   }
-  res.writeHead(code, { 'Content-Type': type, ...extra })
+  res.writeHead(code, { 'Content-Type': type, ...headers, ...extra })
   res.end(payload)
 }
+
+// state ETag（2026-12-04-01，P1-3'/N8：放量后 state 预计 650-800KB，手机每次切前台全量重拉要治）。
+// 选内容 hash 而非递增 rev，理由：rev 需要跨重启持久——内存计数重启归零会拿旧 rev 对新内容误 304，
+// 单独 rev 文件又与 state.json 开双写一致性的新口子；hash 挂在真实字节上，手工把 prev 滚回 state.json
+// 的误写恢复路径天然对（内容即变 hash 即变）。PUT 路径零改动即得 bump 语义：内容一变 hash 即变；
+// 同内容 PUT hash 不变是幂等而非缺陷（字节相同 304 语义仍正确），且前端保存成功即弃本地 ETag，
+// 写后首拉本就不带条件、必 200。
+const etagOf = buf => '"' + crypto.createHash('sha256').update(buf).digest('hex') + '"'
+// If-None-Match 弱比较（GET 场景 RFC 允许）：列表拆逗号，逐项去空白、剥 W/ 前缀；* 匹配任意现存表示
+const inmMatch = (inm, etag) => !!inm && inm.split(',').some(s => { const v = s.trim(); return v === '*' || v.replace(/^W\//, '') === etag })
 
 // 请求体读取：超 5MB 直接 413 拒收（state 正常 <500KB，上限防失控上传把内存/磁盘打爆）；
 // 非法 JSON 报 400。done 标记保证 fail 后 end 不再重复结算。
@@ -118,7 +130,13 @@ http.createServer(async (req, res) => {
     const pathname = req.url.split('?')[0]
     const params = new URLSearchParams(req.url.split('?')[1] || '')
     if (pathname === '/api/state' && req.method === 'GET') {
-      return send(req, res, 200, fs.existsSync(STATE) ? fs.readFileSync(STATE) : '{"resume":"","targets":[]}')
+      // 条件拉取（2026-12-04-01）：ETag=响应体字节的 sha256；If-None-Match 命中回 304 空体（不走 send()——
+      // 304 无 body 不该有 Content-Type，也不进 gzip 分支）。ETag 基于 identity 字节：gzip 是传输层编码，
+      // 自家 ETag 只与自家比较，跨编码不比。零 state 文件时对默认空 state 同样给 ETag（客户端语义一致）
+      const buf = fs.existsSync(STATE) ? fs.readFileSync(STATE) : Buffer.from('{"resume":"","targets":[]}')
+      const etag = etagOf(buf)
+      if (inmMatch(req.headers['if-none-match'], etag)) return res.writeHead(304, { ETag: etag }).end()
+      return send(req, res, 200, buf, 'application/json', { ETag: etag })
     }
     if (pathname === '/api/state' && req.method === 'PUT') {
       // ponytail: 整份覆盖、后写赢；一个人用够了，多端同时编辑才需要合并
