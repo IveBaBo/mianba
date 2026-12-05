@@ -1621,22 +1621,46 @@ const agoRead = at => {
   return L(`${Math.round(h / 24)} 天前`, `${Math.round(h / 24)} d ago`)
 }
 // hero 卡 + 「历史 ▾」最近 5 条（新的在前，当前这条置顶高亮）；无有效记录整卡不出
+let rHistOpen = false // 历史列表展开态（二期键盘快捷键）：渲染跟随——G 跨页跳到练习页后保持展开
 function readingHTML() {
   const list = pruneReading().slice(-READ_MAX).reverse()
   if (!list.length) return ''
   const [cur] = list
   return `<div class="card rdhero">
 <a class="rgo" href="javascript:resumeReading(${esc(JSON.stringify(cur))})"><b>📖 ${L('继续学习', 'Continue reading')}：${esc(cur.title)}</b></a>
-<div class="rmeta"><small>${esc(cur.domName)} · ${agoRead(cur.at)}</small><button class="link" onclick="toggleRHist(this)">${L('历史', 'History')} ▾</button></div>
-<div id="rhist" hidden>${list.map((r, i) => `<a class="rrow${i === 0 ? ' cur' : ''}" href="javascript:resumeReading(${esc(JSON.stringify(r))})">${i === 0 ? `<span class="pill ok">${L('当前', 'Current')}</span>` : ''}<b>${esc(r.title)}</b><small>${esc(r.domName)} · ${agoRead(r.at)}</small></a>`).join('')}</div>
+<div class="rmeta"><small>${esc(cur.domName)} · ${agoRead(cur.at)}</small><button id="rhistbtn" class="link" onclick="toggleRHist(this)">${L('历史', 'History')} ${rHistOpen ? '▴' : '▾'}</button></div>
+<div id="rhist"${rHistOpen ? '' : ' hidden'}>${list.map((r, i) => `<a class="rrow${i === 0 ? ' cur' : ''}" href="javascript:resumeReading(${esc(JSON.stringify(r))})">${i === 0 ? `<span class="pill ok">${L('当前', 'Current')}</span>` : ''}<b>${esc(r.title)}</b><small>${esc(r.domName)} · ${agoRead(r.at)}</small></a>`).join('')}</div>
 </div>`
 }
 function toggleRHist(btn) {
-  const h = $('#rhist')
-  if (!h) return
-  h.hidden = !h.hidden
-  if (btn) btn.textContent = L('历史', 'History') + (h.hidden ? ' ▾' : ' ▴')
+  rHistOpen = !rHistOpen
+  syncRHist()
 }
+function syncRHist() { // 把 rHistOpen 落到当前 DOM（练习页在位时）；角标随开合换 ▾/▴
+  const h = $('#rhist')
+  if (h) h.hidden = !rHistOpen
+  const b = $('#rhistbtn')
+  if (b) b.textContent = L('历史', 'History') + (rHistOpen ? ' ▴' : ' ▾')
+}
+// 键盘快捷键（二期微单）：G/Ctrl+G 开关历史（不在练习页先跳练习页再展开）、展开时 1-5 直达、Esc 收；
+// 输入态（input/textarea/contentEditable 聚焦）全豁免——打字零误触；无记录空态 G 无效不炸
+document.addEventListener('keydown', e => {
+  const t = e.target
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+  if (e.key === 'Escape') { if (rHistOpen) { rHistOpen = false; syncRHist() } return }
+  const k = String(e.key || '')
+  if (k.toLowerCase() === 'g' && !e.altKey) {
+    if (!pruneReading().length) return // 空态：无记录 G 无效不炸
+    e.preventDefault() // Ctrl/Cmd+G 兜底同效：浏览器占用键位（如「查找下一个」）不放行默认行为
+    if (onPage('#/practice')) { rHistOpen = !rHistOpen; syncRHist() }
+    else { rHistOpen = true; location.hash = '#/practice' } // 不在练习页：先跳，渲染跟随展开
+    return
+  }
+  if (rHistOpen && !e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(k)) { // 修饰键留给浏览器（Cmd+1 切标签页）
+    const r = pruneReading().slice(-READ_MAX).reverse()[+k - 1]
+    if (r) { rHistOpen = false; resumeReading(r) } // 直达后收起：回练习页回默认收起态
+  }
+})
 // 直达并恢复滚动；领域/节已删：静默剔除该条回落练习首页（重画后 hero 少一条，无弹窗）
 function resumeReading(rec) {
   if (!rec || !domOf(rec.domId)?.outline?.[rec.secIdx]) {
