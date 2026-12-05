@@ -1005,6 +1005,7 @@ function jumpMh(k) { document.querySelectorAll('#seccard > .mh')[k]?.scrollIntoV
 
 const sectionPage = (id, i) => {
   const d = domOf(id)
+  if (!d || !d.outline?.[i]) return domainsPage() // 领域/节已删或 hash 残缺：回落领域列表，不炸（同 domainPage/sessionPage 惯例）
   const sec = d?.sections?.[i]
   const heads = sec ? headsOf(sec.content).slice(0, 10) : []
   return `${back('#/d/' + id, d.name)}<h1>${i + 1}. ${esc(d.outline?.[i]?.t || '...')}</h1>
@@ -1286,6 +1287,11 @@ const sessionPage = (t, sid) => {
 
 function route() {
   if (!ready) return
+  // 继续学习：离开课程小节（hash 已不在本节）先把 scrollY 写回记录——必须在重画与 scrollTo(0,0) 之前；
+  // 直达恢复的 pendScroll 只在画到目标节时保留，其余任何 route 都清（用户已改道就不硬滚）
+  const dsM = (location.hash || '').match(/^#\/ds\/([^/]+)\/(\d+)/)
+  if (readingNow && !(dsM && dsM[1] === readingNow.domId && +dsM[2] === readingNow.secIdx)) saveReadingScroll(true)
+  if (!(dsM && pendScroll && dsM[1] === pendScroll.domId && +dsM[2] === pendScroll.secIdx)) pendScroll = null
   stopVoice()
   hideSheet?.()
   const [, page = '', id, sub] = location.hash.split('/')
@@ -1321,6 +1327,8 @@ function route() {
   // 同域在生成时 busyM 非空自然拦住，不重复弹提示
   if (page === 'd' && id && domOf(id) && !domOf(id).outline && !busyM.size) genOutline(id)
   if (page === 'ds' && id && domOf(id)?.outline?.[+sub] && !domOf(id).sections?.[+sub] && !busyM.size) genSection(id, +sub)
+  // 继续学习：进入课程小节记一笔（有效节才记；同节重画不重置）；直达恢复的消费在 route 尾部（见下）
+  if (dsM && domOf(dsM[1])?.outline?.[+dsM[2]] && (!readingNow || readingNow.domId !== dsM[1] || readingNow.secIdx !== +dsM[2])) openReading(dsM[1], +dsM[2])
   if (page === 'd' && id && sub != null && /^\d+$/.test(sub)) {
     const d0 = domOf(id), q0 = (d0?.quiz || '').split('\n').filter(Boolean)[+sub]
     if (d0 && q0 && !(d0.chat || []).length && !busyM.has('drill:' + id)) askDrill(id, q0) // 对话流已在跑就静默跳过
@@ -1331,6 +1339,9 @@ function route() {
   document.body.classList.toggle('notabs', /^#\/i\//.test(location.hash))
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === tab))
   scrollTo(0, 0)
+  // 继续学习：直达恢复必须在上面无条件 scrollTo(0,0) **之后**——否则恢复值被顶回 0（返工 2026-12-05-04）；
+  // 等 #seccard 出现再消费：生成中的节首画只有 loading 占位，等 genSection 完成补画的那次 route 再滚
+  if (pendScroll && $('#seccard')) { scrollTo(0, pendScroll.scroll); pendScroll = null }
 }
 
 // ---------- 动作 ----------
@@ -1569,11 +1580,82 @@ function clearExplains() {
   withSave(async () => { S.explains = []; await save(); route() })
 }
 
+// ---------- 继续学习（A+B）：最近阅读 + 滚动位置记忆 ----------
+// localStorage 键 mianba.reading（与主题/语言同待遇**不进 state**——设备各记各的，不添 PUT 体）：
+// 最近 5 条 {domId, secIdx, title, domName, at, scroll}，新的在后；同 dom+sec 去重——重进刷新时间并记 0，
+// 离开该节时（route 前钩子 / visibilitychange）把当前 scrollY 写回。切 tab 丢阅读位置的痛点靠这份记忆兜回。
+const READ_MAX = 5
+const readList = () => { try { const a = JSON.parse(localStorage.getItem('mianba.reading') || '[]'); return Array.isArray(a) ? a : [] } catch { return [] } }
+const writeList = a => { try { localStorage.setItem('mianba.reading', JSON.stringify(a)) } catch { /* 装满就算了 */ } }
+let readingNow = null // 当前打开的小节 {domId, secIdx}：route 重画前对照它判「是否离开本节」
+let pendScroll = null // 直达后待恢复的滚动：route 画到目标节（#seccard 出现）时消费——生成中的节等补画那次 route
+
+function openReading(domId, secIdx) { // 进入小节：去重更新（移到末尾、at 刷新、scroll 归 0），超限挤掉最旧
+  const d = domOf(domId), a = readList().filter(x => !(x.domId === domId && x.secIdx === secIdx))
+  a.push({ domId, secIdx, title: d.outline[secIdx].t, domName: d.name, at: new Date().toISOString(), scroll: 0 })
+  while (a.length > READ_MAX) a.shift()
+  writeList(a)
+  readingNow = { domId, secIdx }
+}
+function saveReadingScroll(clear) { // 离开/切走：把当前 scrollY 写回这条记录。visibilitychange 只写不清——回来接着滚，再离开还能再写
+  if (!readingNow) return
+  const a = readList()
+  const r = a.find(x => x.domId === readingNow.domId && x.secIdx === readingNow.secIdx)
+  if (r) { r.scroll = Math.max(0, Math.round(scrollY || 0)); writeList(a) }
+  if (clear) readingNow = null
+}
+// 渲染前对账：领域/节已删（或存坏）的记录静默剔除，顺手写回清洁后的表
+function pruneReading() {
+  const raw = readList()
+  const a = raw.filter(r => r && typeof r.domId === 'string' && Number.isInteger(r.secIdx)
+    && typeof r.title === 'string' && domOf(r.domId)?.outline?.[r.secIdx])
+  if (a.length !== raw.length) writeList(a)
+  return a
+}
+const agoRead = at => {
+  const min = Math.round((Date.now() - Date.parse(at)) / 60000)
+  if (!Number.isFinite(min) || min < 1) return L('刚刚', 'just now')
+  if (min < 60) return L(`${min} 分钟前`, `${min} min ago`)
+  const h = Math.round(min / 60)
+  if (h < 24) return L(`${h} 小时前`, `${h} h ago`)
+  return L(`${Math.round(h / 24)} 天前`, `${Math.round(h / 24)} d ago`)
+}
+// hero 卡 + 「历史 ▾」最近 5 条（新的在前，当前这条置顶高亮）；无有效记录整卡不出
+function readingHTML() {
+  const list = pruneReading().slice(-READ_MAX).reverse()
+  if (!list.length) return ''
+  const [cur] = list
+  return `<div class="card rdhero">
+<a class="rgo" href="javascript:resumeReading(${esc(JSON.stringify(cur))})"><b>📖 ${L('继续学习', 'Continue reading')}：${esc(cur.title)}</b></a>
+<div class="rmeta"><small>${esc(cur.domName)} · ${agoRead(cur.at)}</small><button class="link" onclick="toggleRHist(this)">${L('历史', 'History')} ▾</button></div>
+<div id="rhist" hidden>${list.map((r, i) => `<a class="rrow${i === 0 ? ' cur' : ''}" href="javascript:resumeReading(${esc(JSON.stringify(r))})">${i === 0 ? `<span class="pill ok">${L('当前', 'Current')}</span>` : ''}<b>${esc(r.title)}</b><small>${esc(r.domName)} · ${agoRead(r.at)}</small></a>`).join('')}</div>
+</div>`
+}
+function toggleRHist(btn) {
+  const h = $('#rhist')
+  if (!h) return
+  h.hidden = !h.hidden
+  if (btn) btn.textContent = L('历史', 'History') + (h.hidden ? ' ▾' : ' ▴')
+}
+// 直达并恢复滚动；领域/节已删：静默剔除该条回落练习首页（重画后 hero 少一条，无弹窗）
+function resumeReading(rec) {
+  if (!rec || !domOf(rec.domId)?.outline?.[rec.secIdx]) {
+    if (rec) writeList(readList().filter(x => !(x.domId === rec.domId && x.secIdx === rec.secIdx)))
+    route()
+    return
+  }
+  pendScroll = { domId: rec.domId, secIdx: rec.secIdx, scroll: Math.max(0, Math.round(rec.scroll || 0)) }
+  const h = `#/ds/${rec.domId}/${rec.secIdx}`
+  if (location.hash === h) route() // 同 hash 防御（hero 只在练习页出现，正常不走这分支）
+  else location.hash = h
+}
+
 // 练习主页：今日任务 + 错题本 + 领域卡
 const practicePage = () => {
   const due = dueItems(), wrong = wrongItems()
   const P = S.practice || {}
   return `<h1>${L('练习', 'Practice')}</h1>
+${readingHTML()}
 <div class="tiles sm">
   <div class="card tile"><small>${L('待复习', 'Due')}</small><b class="${due.length ? 'hot' : ''}">${due.length}</b></div>
   <div class="card tile"><small>${L('错题', 'Mistakes')}</small><b class="${wrong.length ? 'hot' : ''}">${wrong.length}</b></div>
@@ -1931,9 +2013,10 @@ addEventListener('resize', () => { if (busyPos) setBusyPos(busyPos.l, busyPos.t)
 // 只有首页重新渲染：其他页可能正填着表单（切出去复制 JD 再回来）
 const onHome = () => !location.hash || location.hash === '#/'
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') { saveReadingScroll(false); return } // 继续学习：切后台/整页刷新前先把阅读位置写回（只写不清——回来接着滚，再离开还能再写）
   // 回前台盲拉守卫（第 1 期重写）：在途 AI 任务或待写保存非空就跳过本次拉取——拉回来的整份 state
   // 会覆盖内存里还没落盘的变更（第 0 期 save 串行化的另一半）。等下一次回前台或手动刷新再对齐
-  if (document.visibilityState !== 'visible' || busyM.size || saveN > 0) return
+  if (busyM.size || saveN > 0) return
   // 304（fresh=false）零重画：内容没变不重解析不 route；200 才在首页补一次渲染。jobs 走自己的新鲜期（下），互不搭车
   load().then(fresh => { if (fresh && onHome()) route() })
   // jobs 体积大且只读：新鲜期内（JOBS_FRESH_MIN，默认 10 分钟）不重复拉；state 小且怕覆盖，每次都拉。

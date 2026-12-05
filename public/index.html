@@ -197,6 +197,18 @@
   #notify.bad { border-left-color: var(--bad); }
   .loading { display: grid; place-items: center; gap: 12px; padding: 56px 0; opacity: .85; }
   .loading .spin { width: 24px; height: 24px; border-width: 3px; }
+  .rdhero { margin: 8px 0; } /* 继续学习 hero 卡（练习页顶部）：无记录整卡不出（readingHTML 返回空串） */
+  .rdhero .rgo { display: block; cursor: pointer; }
+  .rdhero .rmeta { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; }
+  .rdhero .rmeta small { flex: 1; }
+  .rdhero .rmeta button { margin: 0; font-size: 13px; }
+  #rhist { margin-top: 8px; padding-top: 2px; border-top: 1px dashed var(--line); } /* 「历史 ▾」展开的最近 5 条 */
+  #rhist .rrow { display: block; padding: 8px 10px; margin: 2px 0; border-radius: 10px; color: inherit; cursor: pointer; }
+  #rhist .rrow:active { opacity: .6; }
+  #rhist .rrow b { display: block; font-size: 14px; }
+  #rhist .rrow small { display: block; font-size: 12px; }
+  #rhist .rrow.cur { background: color-mix(in srgb, var(--accent) 14%, transparent); } /* 当前正在读的置顶高亮 */
+  #rhist .rrow .pill { float: right; }
 </style>
 </head>
 <body>
