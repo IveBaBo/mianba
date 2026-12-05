@@ -45,13 +45,17 @@ const inmMatch = (inm, etag) => !!inm && inm.split(',').some(s => { const v = s.
 
 // 请求体读取：超 5MB 直接 413 拒收（state 正常 <500KB，上限防失控上传把内存/磁盘打爆）；
 // 非法 JSON 报 400。done 标记保证 fail 后 end 不再重复结算。
+// 字节先在 Buffer 里累积、end 时一次性 toString('utf8')（P0 2026-12-05-02）：`s += c` 对每个
+// TCP 分块单独隐式解码，跨分块的多字节字符被腰斩成 U+FFFD 烤进 state；上限同步改按字节累计
+// （c.length），与「5MB」注释语义对齐——旧按解码后字符数计，纯 CJK 正文实际放行可达 ~15MB。
 const BODY_MAX = 5 * 1024 * 1024
 const readBody = req => new Promise((ok, fail) => {
-  let s = '', done = false
+  let chunks = [], size = 0, done = false
   req.on('data', c => {
     if (done) return
-    s += c
-    if (s.length > BODY_MAX) {
+    chunks.push(c)
+    size += c.length
+    if (size > BODY_MAX) {
       done = true
       fail(Object.assign(new Error('请求体超过 5MB 上限 / request body exceeds the 5MB limit'), { status: 413 }))
       req.pause() // 停读但不 destroy：让 413 应答能完整送达，背压挡住余下数据
@@ -60,7 +64,7 @@ const readBody = req => new Promise((ok, fail) => {
   req.on('end', () => {
     if (done) return
     done = true
-    try { ok(JSON.parse(s)) } catch (e) { fail(Object.assign(new Error('请求体不是合法 JSON / request body is not valid JSON'), { status: 400 })) }
+    try { ok(JSON.parse(Buffer.concat(chunks).toString('utf8'))) } catch (e) { fail(Object.assign(new Error('请求体不是合法 JSON / request body is not valid JSON'), { status: 400 })) }
   })
   req.on('error', e => { if (!done) { done = true; fail(e) } })
 })
