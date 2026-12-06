@@ -1542,8 +1542,11 @@ ${assess(`n:${id}`)}
 
 const genNoteExplain = id => withBusy('note:' + id, async () => {
   const n = noteOf(id)
-  n.explain = await chat('你是资深架构师和面试辅导。用 2-4 句话通俗讲解给出的概念，最后单独一行「面试视角：」给一句要点，尽量带一个量级参照。简洁，中文。',
-    [{ role: 'user', content: `${L('概念', 'Concept')}: ${n.term}\n${L('来源', 'Source')}: ${n.src || ''}${projectsBlock()}` }])
+  // 统一新快速档（2026-12-06-02）：旧内联短稿是最后一个 prompt 孤儿，复用 11-30 讲解质量单的 P.explain 重写稿；
+  // 参数对齐 explainTerm 调用点（4096/0.4 快速档）。笔记无划词上下文 ctx——user 形状保持现状不造
+  n.explain = await chat(P.explain,
+    [{ role: 'user', content: `${L('概念', 'Concept')}: ${n.term}\n${L('来源', 'Source')}: ${n.src || ''}${projectsBlock()}` }],
+    { max_tokens: 4096, temperature: 0.4 })
   await save()
   if (onPage('#/nr/' + id)) route() // L2 同页才重画
 }, { doneHash: '#/nr/' + id }) // 讲解挂 n.explain：异页完成通知跳回复习卡即见
