@@ -796,13 +796,13 @@ ${d.facts || '（还没有知识卡内容）'}
 ${d.facts || '（还没有知识卡内容）'}
 </领域知识卡>${projectsBlock()}${code}`,
   // 划词讲解快速档（收进 P：讲解曾是最后一个内联 prompt 孤儿）——150-400 字三段式+面试视角带量级+不编造
-  explain: `你是资深架构师和面试辅导。候选人阅读材料时划词查一个概念，给快速讲解。中文，150-400 字，纯段落（不用标题不用列表），结构：
+  explain: `你是资深架构师和面试辅导。候选人查询一个概念，给快速讲解。中文，150-400 字，纯段落（不用标题不用列表），结构：
 先一句定义：它是什么、解决什么问题；
 再两三句机制：怎么起作用——主链路、关键组件或关键参数，至少给一个量级数字或一处具体机制细节，不要"高性能""可靠"这类空话；
 候选人项目档案里有对应实践就用一句话对照着讲，档案里没有就不提、不编造；
 最后单独一行「面试视角：」给一句最关键的考点，必须带一个量级参照。`,
   // 划词讲解深度档：六段标题一字不差（renderLines 按 ### 统一分节），case 折叠/↩ 项目标注/[[术语]] 1-3 个
-  deepExplain: `你是资深架构师和资深技术面试辅导。候选人划词查的概念已在 user 消息里给出，写一份讲透的深度讲解——不是百科词条，是面试备战弹药。中文，800-1600 字，纯 markdown，标题只用 ### 与 ####（页面统一分节），段落短、手机可读，信息密度优先。固定六段，标题一字不差：
+  deepExplain: `你是资深架构师和资深技术面试辅导。候选人查询的概念已在 user 消息里给出，写一份讲透的深度讲解——不是百科词条，是面试备战弹药。中文，800-1600 字，纯 markdown，标题只用 ### 与 ####（页面统一分节），段落短、手机可读，信息密度优先。固定六段，标题一字不差：
 
 ### 是什么
 一段话定义：解决什么问题、为什么需要它；给一个贴切的类比。
@@ -1287,10 +1287,15 @@ const sessionPage = (t, sid) => {
 
 function route() {
   if (!ready) return
+  // 同页重画保滚动（2026-12-07-01）：recordPractice 自评/addStage/切语言等直调 route() 时 hash 没变——
+  // 重画前记 scrollY，尾部归零之后还原（与 pendScroll 消费同一时机同一坑，别再被顶回 0）；异页照旧归零
+  const samePage = lastHash != null && lastHash === (location.hash || '#/')
+  const keepY = samePage ? Math.max(0, Math.round(scrollY || 0)) : null
   // 继续学习：离开课程小节（hash 已不在本节）先把 scrollY 写回记录——必须在重画与 scrollTo(0,0) 之前；
   // 直达恢复的 pendScroll 只在画到目标节时保留，其余任何 route 都清（用户已改道就不硬滚）
   const dsM = (location.hash || '').match(/^#\/ds\/([^/]+)\/(\d+)/)
   if (readingNow && !(dsM && dsM[1] === readingNow.domId && +dsM[2] === readingNow.secIdx)) saveReadingScroll(true)
+  if (samePage && readingNow && dsM && dsM[1] === readingNow.domId && +dsM[2] === readingNow.secIdx) saveReadingScroll(false) // 同页重画：reading 记录顺带刷新
   if (!(dsM && pendScroll && dsM[1] === pendScroll.domId && +dsM[2] === pendScroll.secIdx)) pendScroll = null
   stopVoice()
   hideSheet?.()
@@ -1340,8 +1345,11 @@ function route() {
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === tab))
   scrollTo(0, 0)
   // 继续学习：直达恢复必须在上面无条件 scrollTo(0,0) **之后**——否则恢复值被顶回 0（返工 2026-12-05-04）；
-  // 等 #seccard 出现再消费：生成中的节首画只有 loading 占位，等 genSection 完成补画的那次 route 再滚
+  // 等 #seccard 出现再消费：生成中的节首画只有 loading 占位，等 genSection 完成补画的那次 route 再滚。
+  // 同页重画保滚动（2026-12-07-01）也在同一时机还原——pendScroll（跨页直达）优先，同页 keepY 兜底
   if (pendScroll && $('#seccard')) { scrollTo(0, pendScroll.scroll); pendScroll = null }
+  else if (keepY != null) scrollTo(0, keepY)
+  lastHash = location.hash || '#/'
 }
 
 // ---------- 动作 ----------
@@ -1592,6 +1600,7 @@ const readList = () => { try { const a = JSON.parse(localStorage.getItem('mianba
 const writeList = a => { try { localStorage.setItem('mianba.reading', JSON.stringify(a)) } catch { /* 装满就算了 */ } }
 let readingNow = null // 当前打开的小节 {domId, secIdx}：route 重画前对照它判「是否离开本节」
 let pendScroll = null // 直达后待恢复的滚动：route 画到目标节（#seccard 出现）时消费——生成中的节等补画那次 route
+let lastHash = null // 上次 route 实际画到的 hash（归一化空 hash 为 '#/'）：同页重画判据（2026-12-07-01）
 
 function openReading(domId, secIdx) { // 进入小节：去重更新（移到末尾、at 刷新、scroll 归 0），超限挤掉最旧
   const d = domOf(domId), a = readList().filter(x => !(x.domId === domId && x.secIdx === secIdx))
