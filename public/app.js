@@ -1055,6 +1055,7 @@ const delProject = id => {
 }
 
 const mePage = () => `<h1>${L('我的', 'Me')}</h1>
+<a class="row more" href="javascript:openSearch()">🔍 ${L('搜索', 'Search')}<small>${L('领域 / 课程节 / 目标 / 笔记 / 知识卡 · 快捷键 /', 'Domains / sections / targets / notes / cards · hotkey /')}</small></a>
 <h2>${L('外观', 'Appearance')}</h2>
 <div class="card">
 <div class=chips>${[['auto', L('🌓 跟随系统', '🌓 Auto')], ['light', L('☀️ 浅色', '☀️ Light')], ['dark', L('🌙 深色', '🌙 Dark')]].map(([v, n]) =>
@@ -1299,6 +1300,7 @@ function route() {
   if (!(dsM && pendScroll && dsM[1] === pendScroll.domId && +dsM[2] === pendScroll.secIdx)) pendScroll = null
   stopVoice()
   hideSheet?.()
+  closeSearch() // 搜索浮层随导航关闭（qsGo 已先关，此处兜其余跳转路径）
   const [, page = '', id, sub] = location.hash.split('/')
   const t = id && target(id)
   $('#app').innerHTML =
@@ -1661,6 +1663,7 @@ document.addEventListener('keydown', e => {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
   if (e.key === 'Escape') { if (rHistOpen) { rHistOpen = false; syncRHist() } return }
   const k = String(e.key || '')
+  if (k === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openSearch(); return } // 快速搜索唤起（2026-12-08-01）；输入态已在上面临界返回——搜索框里「/」就是普通字符
   if (k.toLowerCase() === 'g' && !e.altKey) {
     if (!pruneReading().length) return // 空态：无记录 G 无效不炸
     e.preventDefault() // Ctrl/Cmd+G 兜底同效：浏览器占用键位（如「查找下一个」）不放行默认行为
@@ -1684,6 +1687,68 @@ function resumeReading(rec) {
   const h = `#/ds/${rec.domId}/${rec.secIdx}`
   if (location.hash === h) route() // 同 hash 防御（hero 只在练习页出现，正常不走这分支）
   else location.hash = h
+}
+
+// ---------- 全局快速搜索（2026-12-08-01）：144 节时代找东西摩擦的纯前端解（零后端零依赖） ----------
+// 索引五类条目 {label, sub, hash, type}：领域、课程各节（#/ds）、目标岗位（#/t）、笔记（#/nr）、知识卡首行（#/d）。
+// 每次打开重建——百条规模微秒级，S 增删改天然无缓存失效难题（即「惰性构建」之意）；过滤为小写包含匹配，
+// 中文子串够用，不搞拼音/模糊。`/` 唤起（输入态豁免同 G 惯例）+ me 页入口；↑↓/Enter/Esc/点击全交互，移动端纯点选。
+let qsRes = [], qsSel = 0 // 当前结果集（top 8）与选中行（Enter 与点击共用）
+function buildIndex() {
+  const out = []
+  for (const d of S.domains || []) {
+    const ol = d.outline || []
+    out.push({ label: d.name, sub: ol.length ? L(`领域 · 课程 ${ol.length} 节`, `Domain · ${ol.length} sections`) : L('领域', 'Domain'), hash: '#/d/' + d.id, type: 'domain' })
+    ol.forEach((x, i) => out.push({ label: `${i + 1}. ${x.t}`, sub: `${d.name} · ` + L('课程', 'course'), hash: `#/ds/${d.id}/${i}`, type: 'section' }))
+  }
+  for (const t of S.targets || [])
+    out.push({ label: `${t.company} · ${t.role}`, sub: L('目标岗位', 'Target role'), hash: '#/t/' + t.id, type: 'target' })
+  for (const n of S.notes || [])
+    out.push({ label: n.term, sub: L('概念笔记', 'Concept note'), hash: '#/nr/' + n.id, type: 'note' })
+  for (const d of S.domains || []) { // 知识卡首行：跳过标题行取第一段正文，截 60 字
+    const first = String(d.facts || '').split('\n').map(x => x.trim()).find(x => x && !x.startsWith('#'))
+    if (first) out.push({ label: first.replace(/^#+\s*/, '').slice(0, 60), sub: `${d.name} · ` + L('知识卡', 'knowledge card'), hash: '#/d/' + d.id, type: 'card' })
+  }
+  return out
+}
+function openSearch() {
+  if (!buildIndex().length) return // 索引空（无领域/目标/笔记/知识卡）：唤起无效不炸
+  const el = $('#qsearch'), box = $('#qsbox')
+  if (!el || !box) return
+  el.hidden = false
+  box.value = ''
+  box.placeholder = L('搜索：领域 / 课程节 / 目标 / 笔记 / 知识卡…', 'Search domains / sections / targets / notes / cards…')
+  qsFilter()
+  box.focus() // 移动端唤起键盘直接输；桌面 `/` 唤起即打字
+}
+function closeSearch() { const el = $('#qsearch'); if (el) el.hidden = true }
+function qsFilter() { // input 事件实时过滤：label+sub 小写包含；空查询给前 8 条（可当速览目录用）
+  const q = String($('#qsbox')?.value || '').trim().toLowerCase()
+  const idx = buildIndex()
+  qsRes = (!q ? idx : idx.filter(x => (x.label + ' ' + x.sub).toLowerCase().includes(q))).slice(0, 8)
+  qsSel = 0
+  qsPaint()
+}
+function qsPaint() {
+  const el = $('#qsres')
+  if (!el) return
+  el.innerHTML = qsRes.length
+    ? qsRes.map((r, i) => `<a class="qsrow${i === qsSel ? ' on' : ''}" href="javascript:qsGo(${i})"><b>${esc(r.label)}</b><small>${esc(r.sub)}</small></a>`).join('')
+    : `<div class="qsrow none"><small>${L('无匹配结果', 'No matches')}</small></div>`
+}
+function qsGo(i) { // 直达并关浮层（hash 变更 → route 兜底再关一次）
+  const r = qsRes[i]
+  closeSearch()
+  if (r) location.hash = r.hash
+}
+function qsKey(e) { // 搜索框键盘：↑↓ 选择、Enter 直达、Esc 关；浮层在输入态豁免之外自成一体
+  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && qsRes.length) {
+    e.preventDefault()
+    qsSel = e.key === 'ArrowDown' ? Math.min(qsSel + 1, qsRes.length - 1) : Math.max(qsSel - 1, 0)
+    qsPaint()
+    $('#qsres')?.children?.[qsSel]?.scrollIntoView?.({ block: 'nearest' })
+  } else if (e.key === 'Enter') { e.preventDefault(); qsGo(qsSel) }
+  else if (e.key === 'Escape') { e.preventDefault(); closeSearch() }
 }
 
 // 练习主页：今日任务 + 错题本 + 领域卡
