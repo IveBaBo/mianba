@@ -1661,7 +1661,12 @@ function syncRHist() { // 把 rHistOpen 落到当前 DOM（练习页在位时）
 document.addEventListener('keydown', e => {
   const t = e.target
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-  if (e.key === 'Escape') { if (rHistOpen) { rHistOpen = false; syncRHist() } return }
+  if (e.key === 'Escape') { // 2026-12-09-01：搜索浮层开着且焦点已不在输入框（上面豁免拦过）→ 先关层；否则收历史（现状）。两种都 preventDefault
+    const q = $('#qsearch')
+    if (q && !q.hidden) { e.preventDefault(); closeSearch() }
+    else if (rHistOpen) { e.preventDefault(); rHistOpen = false; syncRHist() }
+    return
+  }
   const k = String(e.key || '')
   if (k === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); openSearch(); return } // 快速搜索唤起（2026-12-08-01）；输入态已在上面临界返回——搜索框里「/」就是普通字符
   if (k.toLowerCase() === 'g' && !e.altKey) {
