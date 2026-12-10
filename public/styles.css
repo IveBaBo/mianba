@@ -450,3 +450,88 @@ body.busy #busybar { opacity: 1; visibility: visible; transform: translateX(-50%
 .chips.pad { padding: var(--sp-1) 0; } /* chip 命中 44 配套（只用在 2 期改过的页，全局翻留给 3 期统一） */
 .nrterm { font-size: var(--fs-icon); } /* noteReview 闪卡词条（原内联 20px，值不变） */
 .nrrev { font-size: var(--fs-body); } /* 原内联 16px，值不变 */
+
+/* ============================================================================
+   UI 第 3 期（2026-12-10-06）：低频页+浮层协调——t 摘要带/锚点/时间线、g 题板、
+   搜索图标+mark、历史折叠卡、简要页（行情/面试/复盘）、浮层（单宿主/队列/错误条）、
+   骨架屏。红线：2 期 6 路由像素零变（新类或本期范围页作用域）。
+   ========================================================================== */
+
+/* ---- 22. 目标页：摘要带 + 锚点吸顶 + 投递垂直时间线 ---- */
+.tsum { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-3); margin: var(--sp-2) 0; }
+.tsum .meta { margin: 0; flex: 1; min-width: 200px; }
+.tsum .pbar { flex: 1 1 120px; }
+.tsum .btn { margin: 0; }
+.tanchors { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; gap: 6px; overflow-x: auto; padding: var(--sp-1) 0; margin: 0 calc(-1 * var(--sp-4)); padding-inline: var(--sp-4); background: var(--bar); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.tanchors::-webkit-scrollbar { display: none; }
+.tl { position: relative; margin: var(--sp-2) 0; padding-left: var(--sp-4); }
+.tl::before { content: ""; position: absolute; left: 5px; top: 8px; bottom: 8px; width: 2px; background: var(--line); }
+.tln { position: relative; padding: var(--sp-1) 0 var(--sp-3); }
+.tln .tlb { position: absolute; left: calc(-1 * var(--sp-4)); top: 8px; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); border: 2px solid var(--line-strong); }
+.tln.cur .tlb { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.tln .tlc { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-2) var(--sp-3); }
+.tln .tlc small { display: inline; color: var(--text-3); margin-inline: var(--sp-1); }
+.tln .tlc .link { float: right; }
+
+/* ---- 23. 差距页：卡片式题板 ---- */
+.qboard { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--bad); border-radius: var(--r-md); padding: var(--sp-3); margin: var(--sp-2) 0; }
+.qboard.weak { border-left-color: var(--warn); }
+.qboard.strong { border-left-color: var(--ok); }
+.qboard .qbadge { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-footnote); padding: 2px var(--sp-2); border-radius: var(--r-full); margin-bottom: var(--sp-1); }
+.qboard.none .qbadge { background: var(--bad-soft); color: var(--bad); }
+.qboard.weak .qbadge { background: var(--warn-soft); color: var(--warn); }
+.qboard.strong .qbadge { background: var(--ok-soft); color: var(--ok); }
+.qboard .qev { font-size: var(--fs-subhead); color: var(--text-2); margin: var(--sp-1) 0; }
+.qboard .qprobe { margin: var(--sp-2) 0 0; padding: var(--sp-2) var(--sp-3); border-left: 3px solid var(--accent); border-radius: 0 var(--r-sm) var(--r-sm) 0; background: var(--card); font-weight: 600; }
+.qboard + h2 { margin-top: var(--sp-5); }
+
+/* ---- 24. 搜索：类型图标 + mark 高亮 ---- */
+.qsrow { display: flex; align-items: center; gap: var(--sp-2); }
+.qsico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; opacity: .7; }
+.qsrow .qsmain { flex: 1; min-width: 0; display: block; }
+.qsrow b, .qsrow small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qsrow mark { background: var(--warn-soft); color: inherit; border-radius: 3px; padding: 0 1px; }
+.qsrow.on mark { background: rgba(255, 255, 255, .3); }
+
+/* ---- 25. 历史折叠卡 ---- */
+.hfold > summary { display: flex; align-items: baseline; gap: var(--sp-2); cursor: pointer; list-style: none; }
+.hfold > summary::-webkit-details-marker { display: none; }
+.hfold > summary::after { content: "▾"; margin-left: auto; opacity: .4; }
+.hfold[open] > summary::after { content: "▴"; }
+.hfold > summary small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); }
+.hfold[open] { padding-bottom: var(--sp-1); }
+
+/* ---- 26. 简要页：行情条 20px 圆角帽、面试页、复盘星条 ---- */
+.mtrack { height: 20px; border-radius: var(--r-full); }
+.mfill { border-radius: 0 var(--r-full) var(--r-full) 0; }
+.mrow { min-height: 28px; }
+.ivtop { display: flex; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-2) var(--sp-4); }
+.ivtop > a { font-size: var(--fs-headline); flex: none; }
+.ivtop .ivttl { flex: 1; min-width: 0; font-size: var(--fs-subhead); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ivtop .link { margin: 0; flex: none; }
+.ivrow { display: flex; gap: var(--sp-2); margin-top: var(--sp-1); }
+.ivrow button { flex: 1; margin: 0; }
+.raterow { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin: var(--sp-2) 0; }
+.raterow .starbtn { font: inherit; font-size: var(--fs-title); line-height: 1.2; min-height: 44px; min-width: 44px; padding: var(--sp-1) var(--sp-2); margin: 0; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: var(--warn); cursor: pointer; }
+
+/* ---- 27. 浮层协调：busybar 单宿主圆点、页内错误条 ---- */
+body.sheetopen #busybar { width: 10px; height: 10px; min-width: 10px; padding: 0; gap: 0; overflow: hidden; border-radius: 50%; box-shadow: var(--shadow-1); } /* 讲解 sheet 在场：busybar 收 8px 圆点（单宿主规则），拖动/点击仍可用 */
+body.sheetopen #busybar > * { visibility: hidden; }
+#pageerr { position: fixed; left: 50%; transform: translateX(-50%) translateY(8px); bottom: calc(88px + env(safe-area-inset-bottom)); z-index: var(--z-toast);
+           max-width: 86%; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md);
+           background: var(--bad); color: #fff; font-size: var(--fs-footnote); box-shadow: var(--shadow-2); opacity: 0; visibility: hidden; cursor: pointer;
+           transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out), visibility var(--dur-2); }
+#pageerr.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
+#pageerr span { flex: 1; min-width: 0; }
+#pageerr button { margin: 0; padding: 0 4px; background: none; border: 0; color: inherit; font-size: var(--fs-body); min-height: 36px; cursor: pointer; }
+
+/* ---- 28. 路由级骨架屏（AI 生成中节页） ---- */
+.skel { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; }
+.skel .sk { height: 16px; border-radius: var(--r-sm); background: var(--surface-2); animation: skbreath 1.2s var(--ease-out) infinite; }
+.skel .skt { height: 24px; width: 55%; }
+.skel .sks { width: 78%; }
+.skel small { color: var(--text-3); }
+@keyframes skbreath { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+
+/* ---- 29. 留观清：旧 .msg 圆角 14 收 r 档（本期范围页 gap/session/interview；.msg2 随 2 期 drill 冻结待 4 期） ---- */
+.msg { border-radius: var(--r-lg); }

@@ -129,6 +129,7 @@ let sheetPin = false
 function showSheet(rec) {
   const sh = $('#sheet')
   if (!sheetPin) resetSheetPos() // #3：未 pin 时新讲解回默认底部位置；pin 期间保持用户摆的位置
+  document.body.classList.add('sheetopen') // 浮层单宿主（第 3 期 §4）：讲解在场时 busybar 收 8px 圆点让位
   sh.innerHTML = `<div class="card md"><div class=shead id=shead><span class=shandle><b>${esc(rec.term)}</b> <small style="display:inline">${esc(rec.src)}</small></span><button class="chip ${sheetPin ? 'on' : ''}" onclick="togglePin()">📌</button></div>${md(rec.explain)}
 ${hasEn(rec) ? `<div class="md tren">${md(rec.en)}</div>` : transHTML(rec, `trExplain(this, '${rec.id}')`)}
 <div class=chips>${deepHTML(rec)}<button class="chip on" onclick="noteTerm(${esc(JSON.stringify(rec.term))}, ${esc(JSON.stringify(rec.deep || rec.explain || ''))}, ${esc(JSON.stringify(rec.src))})">${L('📒 记到笔记', '📒 Save to notes')}</button><button class="chip" onclick="location.hash='#/history'">${L('🕘 历史', '🕘 History')}</button><button class="chip" onclick="hideSheet()">${L('收起', 'Dismiss')}</button></div></div>`
@@ -150,6 +151,7 @@ const hideSheet = () => {
     return
   }
   $('#sheet')?.classList.remove('show')
+  document.body.classList.remove('sheetopen')
   resetSheetPos()
   getSelection()?.removeAllRanges?.()
   $('#selbar')?.classList.remove('show')
@@ -204,7 +206,7 @@ async function deepExplain(btn, id) {
       if (!String(r.content ?? '').trim()) throw new Error(L('AI 返回了空讲解，再试一次', 'AI returned an empty explanation, try again'))
       rec.deep = r.content
       try { await save() } catch (e) {
-        alert(L('深度讲解已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点深度讲解即可入库：', 'The deep dive was generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Deep dive again once stable to persist it: ') + e.message)
+        pageErr(L('深度讲解已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点深度讲解即可入库：', 'The deep dive was generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Deep dive again once stable to persist it: ') + e.message)
       }
       btn.outerHTML = deepFold(rec, true)
     } finally {
@@ -221,11 +223,11 @@ async function deepExplain(btn, id) {
 function noteTerm(term, explain, src) {
   withSave(async () => {
     S.notes ??= []
-    if (S.notes.some(n => n.term === term)) { hideSheet(); return alert(L('这个概念已在笔记本里', 'Already in your notes')) }
+    if (S.notes.some(n => n.term === term)) { hideSheet(); return toast(L('这个概念已在笔记本里', 'Already in your notes')) }
     S.notes.push({ id: crypto.randomUUID(), term, explain, src: src || selInfo?.src || '', at: new Date().toISOString() })
     await save()
     hideSheet()
-    alert(L('已记入笔记本', 'Saved to notes'))
+    toast(L('已记入笔记本', 'Saved to notes'))
   })
 }
 
@@ -316,7 +318,7 @@ const chatFull = async (system, messages, opts = {}) =>
   api('/api/chat', { system: system + zhDirective, messages, reasoning_effort: 'low', ...opts }, 'POST', llmTimeout(opts.max_tokens))
 const chat = async (system, messages, opts = {}) => {
   const r = await chatFull(system, messages, opts)
-  if (r.truncated) alert(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
+  if (r.truncated) toast(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
   return r.content
 }
 // 2026-11-28 排查结论：glm-5.3 不带 reasoning_effort 时默认档思考会烧光 max_tokens 预算
@@ -344,29 +346,61 @@ const lockWhy = key => {
   if (busyM.size >= MAX_AI) return L(`已有 ${MAX_AI} 个 AI 任务在跑，等一个完成再发新的`, `${MAX_AI} AI tasks are already running — wait for one to finish before starting more`)
   return ''
 }
-// 轻提示：重复点击/达上限这类非致命反馈，不打断（区别于错误 alert）、也绝不静默吞
+// 轻提示：重复点击/达上限这类非致命反馈，不打断（区别于错误条）、也绝不静默吞。
+// 第 3 期队列化（§4）：多条 300ms 串行鱼贯而出，后到覆盖改为排队；上限 3 条防堆积
 let toastTimer = null
+let toastQ = [], toastBusy = false
 function toast(msg) {
-  let t = $('#toast')
-  if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t) }
-  t.textContent = msg
-  t.classList.add('show')
-  clearTimeout(toastTimer)
-  toastTimer = setTimeout(() => { t?.classList?.remove('show') }, 2600)
+  toastQ.push(msg)
+  if (toastQ.length > 3) toastQ.splice(0, toastQ.length - 3)
+  if (toastBusy) return
+  const pump = () => {
+    const m = toastQ.shift()
+    if (m == null) { toastBusy = false; return }
+    toastBusy = true
+    let t = $('#toast')
+    if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t) }
+    t.textContent = m
+    t.classList.add('show')
+    clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => { t?.classList?.remove('show'); setTimeout(pump, 300) }, 2600)
+  }
+  pump()
 }
+// 页内错误条（第 3 期 alert 收编）：同页错误不再砸脸 modal，固定条给原因、点掉或 6s 自消、route 换页即清
+function pageErr(msg) {
+  let t = $('#pageerr')
+  if (!t) { t = document.createElement('div'); t.id = 'pageerr'; document.body.appendChild(t) }
+  t.innerHTML = `<span>${esc(String(msg))}</span><button aria-label="${L('关闭', 'Close')}">✕</button>`
+  t.onclick = () => t?.remove()
+  t.classList.add('show')
+  clearTimeout(pageErrTimer)
+  pageErrTimer = setTimeout(() => t?.remove(), 6000)
+}
+let pageErrTimer = null
 // 任务通知（第 2 期）：toast 的富兄弟——成功绿/失败红、可点（有跳转目标则点掉顺带跳 doneHash）、
 // 自动消失（成功约 5 秒/失败 7 秒——错误要留点读的时间）+ 手点消失。与轻提示 #toast 分离互不抢道：
 // 拒绝提示短促非交互，完成通知是「知道了」的入口。z 层 25：压 busybar(20)/面板(21)，仍让 pin 讲解(30)
 let notifyTimer = null
-function notify(kind, html, hash, ms) {
-  let t = $('#notify')
-  if (!t) { t = document.createElement('div'); t.id = 'notify'; document.body.appendChild(t) }
-  t.className = kind + (hash ? ' go' : '')
-  t.innerHTML = html
-  t.onclick = () => { clearTimeout(notifyTimer); t.classList.remove('show'); if (hash) location.hash = hash }
-  t.classList.add('show')
-  clearTimeout(notifyTimer)
-  notifyTimer = setTimeout(() => { t?.classList?.remove('show') }, ms || (kind === 'bad' ? 7000 : 5000))
+let notifyQ = [], notifyBusy = false
+function notify(kind, html, hash, ms) { // 第 3 期队列化（§4）：多条任务通知 300ms 串行；点击/超时后放下一条
+  notifyQ.push({ kind, html, hash, ms })
+  if (notifyQ.length > 3) notifyQ.splice(0, notifyQ.length - 3)
+  if (notifyBusy) return
+  const pump = () => {
+    const n = notifyQ.shift()
+    if (!n) { notifyBusy = false; return }
+    notifyBusy = true
+    let t = $('#notify')
+    if (!t) { t = document.createElement('div'); t.id = 'notify'; document.body.appendChild(t) }
+    t.className = n.kind + (n.hash ? ' go' : '')
+    t.innerHTML = n.html
+    t.onclick = () => { clearTimeout(notifyTimer); t.classList.remove('show'); setTimeout(pump, 300) ; if (n.hash) location.hash = n.hash }
+    t.classList.add('show')
+    clearTimeout(notifyTimer)
+    notifyTimer = setTimeout(() => { t?.classList?.remove('show'); setTimeout(pump, 300) }, n.ms || (n.kind === 'bad' ? 7000 : 5000))
+  }
+  pump()
 }
 // 通知文案（i18n）：成功「✅ 任务名完成 · 查看」（有跳转目标才带「查看」）；失败红条给原因（截 120 字防挤爆）
 const notifyHTML = t => t.ok
@@ -490,7 +524,7 @@ async function withBusy(key, fn, meta) {
   let err = null
   try { await fn() } catch (e) {
     err = e
-    if (here()) alert(e.message) // 同页失败：既有 alert 路径原样
+    if (here()) pageErr(e.message) // 同页失败：页内错误条（第 3 期收编，原 alert 语义）
   } finally {
     busyM.delete(key); renderBusy()
     taskDone({ label, ok: !err, msg: err ? String(err.message || err) : '', ms: Date.now() - t0, from, here: here(),
@@ -512,7 +546,7 @@ const onPage = p => { const h = location.hash || '#/'; return h === p || h.start
 // 只保留错误提示（原 withBusy 的 catch 语义）。saveN 供回前台盲拉守卫（见 visibilitychange）
 async function withSave(fn) {
   saveN++
-  try { await fn() } catch (e) { alert(e.message) } finally { saveN-- }
+  try { await fn() } catch (e) { pageErr(e.message) } finally { saveN-- }
 }
 
 // ---------- 按需翻译：对话消息与划词讲解的「译 EN」，译文存记录的 en 字段随 state 持久化 ----------
@@ -534,7 +568,7 @@ async function translateRec(btn, rec, loc) { // loc：调用点定位串（g:/d:
       rec.en = r.content
       // #7：译文生成了但 save 失败——如实告知只在内存里，别让用户以为已持久化；译文照常显示，网络稳定后重点一次即入库
       try { await save() } catch (e) {
-        alert(L('译文已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点译即可入库：', 'Translation generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Translate again once stable to persist it: ') + e.message)
+        pageErr(L('译文已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点译即可入库：', 'Translation generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Translate again once stable to persist it: ') + e.message)
       }
       btn.outerHTML = `<div class="md tren">${md(rec.en)}</div>`
     } finally {
@@ -582,7 +616,7 @@ async function copyText(btn, text) {
   if (ok) {
     btn.textContent = L('已复制', 'Copied')
     setTimeout(() => { if (btn.isConnected) btn.textContent = L('复制', 'Copy') }, 1200)
-  } else alert(L('自动复制失败，请长按消息文字手动复制', 'Automatic copy failed — long-press the message text to copy manually'))
+  } else pageErr(L('自动复制失败，请长按消息文字手动复制', 'Automatic copy failed — long-press the message text to copy manually'))
 }
 // 数据定位同 trDrillMsg：点击时从 S 现取，切页/重载后仍指向最新消息
 const copyDrill = (btn, id, i) => { const m = domOf(id)?.chat?.[i]; if (m) copyText(btn, m.content) }
@@ -590,9 +624,7 @@ const copyDrill = (btn, id, i) => { const m = domOf(id)?.chat?.[i]; if (m) copyT
 // 会污染 P.drill 的面试官上下文，且作为独立消息会被追问链当作用户已看过的事实
 const hasAns = m => m?.answer != null && String(m.answer).trim() !== ''
 const ansFold = m => `<details class=ansblk><summary>${L('参考答案', 'Reference answer')}</summary><div class="md">${md(m.answer)}</div></details>`
-const ansHTML = (m, id, i) => hasAns(m) ? ansFold(m)
-  : `<button class="chip" onclick="event.stopPropagation();answerDrill(this, '${id}', ${i})">${L('解答', 'Answer')}</button>`
-// UI 第 2 期气泡工具行（§3-12）的「解答」位：未解答给 .ml 轻按钮（与译EN/复制同 32px 行），已解答给折叠块（渲染在内容区，由模板分别安放）
+// UI 第 2 期气泡工具行（§3-12）的「解答」位（原 ansHTML 自 2 期起无调用方，删）：未解答给 .ml 轻按钮（与译EN/复制同 32px 行），已解答给折叠块（渲染在内容区，由模板分别安放）
 const ansToolHTML = (m, id, i) => hasAns(m) ? '' : `<button class="ml" onclick="event.stopPropagation();answerDrill(this, '${id}', ${i})">${L('解答', 'Answer')}</button>`
 // 解答骨架同 translateRec：withBusy / 禁用变「解答中…」/ 成功就地换折叠 / 失败 finally 恢复可重点。
 // 生成档硬标准 24576/0.4/high（考我默认档 2048 必截断）；截断/空解答不入库；save 失败按 #7 惯例告知仅内存
@@ -608,7 +640,7 @@ async function answerDrill(btn, id, i) {
       if (!String(r.content ?? '').trim()) throw new Error(L('AI 返回了空解答，再试一次', 'AI returned an empty answer, try again'))
       m.answer = r.content
       try { await save() } catch (e) {
-        alert(L('解答已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点解答即可入库：', 'The answer was generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Answer again once stable to persist it: ') + e.message)
+        pageErr(L('解答已生成但保存失败——目前只在本页内存里，刷新后会丢，稳定后重新点解答即可入库：', 'The answer was generated but the save failed — it lives only in this page\'s memory and will be lost on refresh; tap Answer again once stable to persist it: ') + e.message)
       }
       btn.outerHTML = ansFold(m)
     } finally {
@@ -979,7 +1011,7 @@ const emptyHTML = (ico, line, sub, action = '') => {
 
 const domainsPage = () => `${back('#/')}<h1>${L('领域建模', 'Domain modeling')}</h1>
 ${S.domains?.map(d => { const qn = (d.quiz || '').split('\n').filter(Boolean).length
-  return `<a class="row more" href="#/d/${d.id}"><b>${esc(d.name)}</b><small>${L(`${qn} 道建模题 · 对话 ${(d.chat || []).length} 条`, `${qn} design questions · ${(d.chat || []).length} messages`)}</small></a>` }).join('') || `<small>${L('还没有领域卡。到目标岗位页「从 JD 识别领域」后生成，或直接添加', "No domain cards yet — generate from a target role's JD, or add one below")}</small>`}
+  return `<a class="row more" href="#/d/${d.id}"><b>${esc(d.name)}</b><small>${L(`${qn} 道建模题 · 对话 ${(d.chat || []).length} 条`, `${qn} design questions · ${(d.chat || []).length} messages`)}</small></a>` }).join('') || emptyHTML('🗺', L('还没有领域卡', 'No domain cards yet'), L('到目标岗位页「从 JD 识别领域」后生成，或直接添加', "Generate from a target role's JD, or add one below"))}
 <a class="btn primary" href="#/d/new">${L('＋ 添加领域', '+ Add domain')}</a>`
 
 const domainPage = (id, qi) => {
@@ -1003,7 +1035,7 @@ ${d.outline ? d.outline.map((x, i) => { const [st, stt] = stOf(i)
 <h2>${L('考我', 'Quiz me')} <small>${L('AI 出建模题，答完追问再点评', 'AI poses a design question, follows up, then critiques')}</small>${d.chat?.length ? `<button class="link danger" onclick="clearDrill('${d.id}')">${L('清空对话', 'Clear chat')}</button>` : ''}<button class="link" onclick="setCm(!cmOn())">${cmOn() ? L('结合真实系统出题：开', 'Real-system grounding: on') : L('结合真实系统出题：关', 'Real-system grounding: off')}</button></h2>
 <div id=chat>${(d.chat || []).map((m, i) => m.role === 'user' ? `<div class="msg2 me">${esc(m.content)}</div>` : `<div class="msg2 ai md">${md(m.content)}${hasAns(m) ? ansFold(m) : ''}${hasEn(m) ? transHTML(m, `trDrillMsg(this, '${d.id}', ${i})`) : ''}<div class="msgtools">${!hasEn(m) ? `<button class="ml" onclick="event.stopPropagation();trDrillMsg(this, '${d.id}', ${i})">${L('译 EN', 'Translate to EN')}</button>` : ''}<button class="ml" onclick="event.stopPropagation();copyDrill(this, '${d.id}', ${i})">${L('复制', 'Copy')}</button>${ansToolHTML(m, d.id, i)}</div></div>`).join('') || `<small>${L('点「＋」抽屉里出一道建模题开始', 'Open the "+" drawer to get a question')}</small>`}</div>
 <div class=composer>
-<button class="qadd" onclick="const q=this.nextElementSibling; q.hidden=!q.hidden; this.textContent=q.hidden?'＋':'✕'">＋</button>
+<button class="qadd" aria-expanded="false" onclick="const q=this.nextElementSibling; q.hidden=!q.hidden; this.textContent=q.hidden?'＋':'✕'; this.setAttribute('aria-expanded', String(!q.hidden))">＋</button>
 <div id="qdrawer" class="chips pad" hidden><button class=chip onclick="askDrill('${d.id}', '${L('出一道建模题', 'Give me a question')}')">${L('出一道建模题', 'Give me a question')}</button><button class=chip onclick="askDrill('${d.id}', '${L('换一道更难或更偏工程落地的', 'A harder or more engineering-heavy one')}')">${L('换一道难的', 'A harder one')}</button></div>
 <div class=bar><textarea id=answer rows=1 placeholder="${esc(L('答它出的题，或直接描述你的方案让它点评', 'Answer its question, or describe your design for critique'))}" oninput="grow(this)"></textarea><button class=primary onclick="askDrillSend('${d.id}')">${L('发送', 'Send')}</button></div>
 ${(d.chat || []).length ? assess(`dq:${d.id}:${qi ?? 0}`) : ''}
@@ -1031,13 +1063,13 @@ const sectionPage = (id, i) => {
   // 底部固定操作栏 = 上一节/自评三键（assess 复用，行为零碰）/下一节 + 就这节考我并入
   return `<div class="top dsbar"><a href="#/d/${id}">‹ ${esc(d.name)}</a><span class="dspos">${L(`第 ${N}/${M} 节`, `Sec ${N}/${M}`)}</span><span class="ptrack"><i style="width:${pct}%"></i></span></div>
 <h1>${N}. ${esc(d.outline?.[i]?.t || '...')}</h1>
-${sec ? `${heads.length > 1 ? `<button class="tocbtn" onclick="this.nextElementSibling.hidden = !this.nextElementSibling.hidden">${L('☰ 本页目录', '☰ On this page')}</button><div id="toc" class="chips pad" hidden>${heads.map((h, k) => `<button class=chip onclick="jumpMh(${k})">${esc(h)}</button>`).join('')}</div>` : ''}
+${sec ? `${heads.length > 1 ? `<button class="tocbtn" aria-expanded="false" onclick="const t=this.nextElementSibling; t.hidden=!t.hidden; this.setAttribute('aria-expanded', String(!t.hidden))">${L('☰ 本页目录', '☰ On this page')}</button><div id="toc" class="chips pad" hidden>${heads.map((h, k) => `<button class=chip onclick="jumpMh(${k})">${esc(h)}</button>`).join('')}</div>` : ''}
 <div class="card md" id=seccard>${md(sec.content)}</div>
 <div class="dsdock-spacer"></div>
 <div class="dsdock">
   <div class="dock-row">${prev}<button class="dock-quiz" onclick="drillSection('${id}', ${i})">${L('🎤 就这节考我', '🎤 Quiz me')}</button>${next}</div>
   ${assess(`ds:${id}:${i}`)}
-</div>` : `${loading(L('正在生成本节内容（约 1-3 分钟）…', 'Generating this section (about 1-3 min)…'))}
+</div>` : `<div class="skel" role="status" aria-label="${L('正在生成本节内容', 'Generating this section')}"><div class="sk skt"></div><div class="sk"></div><div class="sk"></div><div class="sk sks"></div><div class="sk"></div><div class="sk sks"></div><small>${L('正在生成本节内容（约 1-3 分钟）…', 'Generating this section (about 1-3 min)…')}</small></div>
 <button onclick="genSection('${id}', ${i})">${L('重新生成', 'Regenerate')}</button>`}
 `
 }
@@ -1062,7 +1094,7 @@ const projectPage = id => {
 
 const saveProject = id => withSave(async () => {
   const name = $('#pname').value.trim(), facts = $('#pfacts').value.trim()
-  if (!name || !facts) return alert(L('项目名和事实卡都要填', 'Both project name and fact card are required'))
+  if (!name || !facts) return pageErr(L('项目名和事实卡都要填', 'Both project name and fact card are required'))
   S.projects ??= []
   if (id) Object.assign(S.projects.find(p => p.id === id), { name, facts })
   else S.projects.push({ id: crypto.randomUUID(), name, facts })
@@ -1178,7 +1210,7 @@ async function fillJD(id) {
 }
 
 const jobsPage = () => `${back('#/')}<h1>${L('岗位雷达', 'Job radar')} <button class=link onclick="location.hash='#/market'">${L('行情 ›', 'Market ›')}</button></h1>
-${J === null ? loading() : J === false ? `<small>${L('服务器没接巡检数据（JOBS_DB）', 'Server has no job data (JOBS_DB not configured)')}</small>` : `
+${J === null ? loading() : J === false ? emptyHTML('📡', L('服务器没接巡检数据', 'Server has no job data'), L('JOBS_DB 未配置——配好后刷新即可', 'JOBS_DB not configured — refresh once it is')) : `
 <div class="jobfilters"><input id=jq type=search placeholder="${esc(L('搜公司 / 职位 / 技能 / 区域 / 职位描述', 'Search company / title / skills / area / JD'))}" value="${esc(jf.q)}" oninput="jf.q = this.value; renderJobs()">
 <div class="chips pad onerow">${Object.entries(VIEWS()).map(([k, [name, f]]) => `<button class="chip ${jf.view === k ? 'on' : ''}" onclick="jf.view = '${k}'; renderJobs(this)">${name} ${J.filter(f).length}</button>`).join('')}<i class="fdiv"></i><button class="chip ${jf.sort === 'new' ? 'on' : ''}" onclick="jf.sort = 'new'; renderJobs(this)">${L('按发现时间', 'Newest first')}</button><button class="chip ${jf.sort === 'pay' ? 'on' : ''}" onclick="jf.sort = 'pay'; renderJobs(this)">${L('按薪资上限', 'Top salary')}</button><button class="chip ${jf.sort === 'score' ? 'on' : ''}" onclick="jf.sort = 'score'; renderJobs(this)">${L('按匹配度', 'Best match')}</button></div></div>
 <div id=jobs></div>`}`
@@ -1241,36 +1273,40 @@ const gapCard = (t, g, i) => `<a class="card more gapc ${g.strength || 'none'}" 
 ${g.evidence ? `<small>${esc(g.evidence)}</small>` : ''}<div class=probe>${L('追问', 'Follow-up')}: ${esc(g.probe)}</div>${g.study ? `<span class="pill ok">${L('已准备', 'Prepared')}</span>` : ''}${g.failed ? `<span class="pill bad">${L(`模拟没答好 ×${g.failed}`, `Missed in mocks ×${g.failed}`)}</span>` : ''}</a>`
 
 // 先列缺失和薄弱的（要重点准备），有力的折叠起来；链接仍用原始序号
+// UI 第 3 期（§5-6）：摘要带+锚点吸顶+垂直时间线（删除移节点内）；删除岗位保持页底 footer+二次确认
 const targetPage = t => {
   const c = tally(t)
   const rows = t.gaps.map((g, i) => ({ g, i }))
   const todo = rows.filter(x => x.g.strength !== 'strong').sort((a, b) => (a.g.strength === 'weak') - (b.g.strength === 'weak'))
   const done = rows.filter(x => x.g.strength === 'strong')
+  const p = t.gaps.length ? Math.round(c.studied / t.gaps.length * 100) : 0
+  const anchor = (id, name) => `<button class="chip" onclick="document.getElementById('${id}').scrollIntoView({block:'start'})">${name}</button>`
   return `${back('#/', L('面霸', 'Home'))}<h1>${esc(t.company)}<small class=sub>${esc(t.role)}</small></h1>
-<div class=meta>${pills(c)}<span>${L(`已准备 ${c.studied}/${t.gaps.length}`, `Prepared ${c.studied}/${t.gaps.length}`)}</span></div>
-<a class="btn primary wide" href="#/i/${t.id}">${L('🎤 开始模拟面试', '🎤 Start mock interview')}</a>
-<h2>${L('投递进度', 'Application status')} ${stageNow(t) ? `<small>${L('当前', 'Now')}: ${stageNow(t)}</small>` : ''}</h2>
-${t.stages?.length ? t.stages.map((e, i) => `<div class=card><b>${STAGES()[e.s] || esc(e.s)}</b> <small style="display:inline">${new Date(e.at).toLocaleDateString()}</small><button class="link danger" onclick="delStage('${t.id}', ${i})">${L('删除', 'Delete')}</button>${e.note ? `<div>${esc(e.note)}</div>` : ''}</div>`).reverse().join('') : `<small>${L('还没记录。先选日期（可选，默认今天）、填备注（可选），再点下面的阶段按钮', 'No entries yet. Pick a date (optional, defaults to today), add a note (optional), then tap a stage button below')}</small>`}
+<div class="tsum"><div class="meta">${pills(c)}<span>${L(`已准备 ${c.studied}/${t.gaps.length}`, `Prepared ${c.studied}/${t.gaps.length}`)}</span></div><span class="pbar"><i style="width:${p}%"></i></span><a class="btn primary" href="#/i/${t.id}">${L('🎤 开始模拟面试', '🎤 Start mock interview')}</a></div>
+<div class="tanchors">${anchor('sprog', L('进度', 'Status'))}${anchor('sprep', L('准备', 'Prep'))}${anchor('sdom', L('领域', 'Domains'))}${anchor('sres', L('简历', 'Resume'))}${anchor('sintel', L('情报', 'Intel'))}${anchor('slog', L('记录', 'Sessions'))}</div>
+<h2 id="sprog">${L('投递进度', 'Application status')} ${stageNow(t) ? `<small>${L('当前', 'Now')}: ${stageNow(t)}</small>` : ''}</h2>
+${t.stages?.length ? `<div class="tl">${[...t.stages.map((e, i) => { const cur = i === t.stages.length - 1 // 时间线按新到旧展示（数组反转，非字符串反转）
+  return `<div class="tln${cur ? ' cur' : ''}"><span class="tlb"></span><div class="tlc"><b>${STAGES()[e.s] || esc(e.s)}</b> <small>${new Date(e.at).toLocaleDateString()}</small><button class="link danger" onclick="delStage('${t.id}', ${i})">${L('删除', 'Delete')}</button>${e.note ? `<div>${esc(e.note)}</div>` : ''}</div></div>` })].reverse().join('')}</div>` : `<small>${L('还没记录。先选日期（可选，默认今天）、填备注（可选），再点下面的阶段按钮', 'No entries yet. Pick a date (optional, defaults to today), add a note (optional), then tap a stage button below')}</small>`}
 <input type=date id=stgdate onchange="$('#stgnote')?.focus()">
 <input id=stgnote placeholder="${esc(L('备注，可选（如 HR 微信、面试官风格）', 'Note, optional (e.g. HR WeChat, interviewer style)'))}">
-<div class=chips>${Object.entries(STAGES()).map(([s, n]) => `<button class="chip ${t.stages?.at(-1)?.s === s ? 'on' : ''}" onclick="addStage('${t.id}', '${s}')">${n}</button>`).join('')}</div>
-<h2>${L('重点准备', 'Focus prep')} <small>${L('点进去看相关概念、回答思路，和 AI 练追问', 'Open for key concepts, an answer approach, and follow-up practice with AI')}</small></h2>
-${todo.map(x => gapCard(t, x.g, x.i)).join('') || `<small>${L('没有薄弱项', 'No weak areas')}</small>`}
+<div class="chips">${Object.entries(STAGES()).map(([s, n]) => `<button class="chip ${t.stages?.at(-1)?.s === s ? 'on' : ''}" onclick="addStage('${t.id}', '${s}')">${n}</button>`).join('')}</div>
+<h2 id="sprep">${L('重点准备', 'Focus prep')} <small>${L('点进去看相关概念、回答思路，和 AI 练追问', 'Open for key concepts, an answer approach, and follow-up practice with AI')}</small></h2>
+${todo.map(x => gapCard(t, x.g, x.i)).join('') || emptyHTML('✅', L('没有薄弱项', 'No weak areas'))}
 ${done.length ? `<details class=fold><summary>${L(`✅ 简历能证明的 ${done.length} 条`, `✅ Proven by resume (${done.length})`)}</summary>${done.map(x => gapCard(t, x.g, x.i)).join('')}</details>` : ''}
-<h2>${L('领域建模', 'Domain modeling')} <small>${L('面试官爱考「让你设计一个 X」', 'Interviewers love "design an X" questions')}</small></h2>
+<h2 id="sdom">${L('领域建模', 'Domain modeling')} <small>${L('面试官爱考「让你设计一个 X」', 'Interviewers love "design an X" questions')}</small></h2>
 ${(t.domains || []).map((n, i) => { const d = S.domains?.find(x => x.name === n)
-  return d ? `<a class="card more" href="#/d/${d.id}"><b>${esc(n)}</b><small>${L('已有知识卡，点进去复习或「考我」', 'Knowledge card exists — open to review or get quizzed')}</small></a>`
-    : `<div class=card><b>${esc(n)}</b><button class=btn onclick="genDomainFromTarget('${t.id}', ${i})">${L('生成知识卡', 'Generate knowledge card')}</button></div>` }).join('') || `<small>${L('还没识别这个岗位涉及的领域', 'No domains detected for this role yet')}</small>`}
+  return d ? `<a class="row more" href="#/d/${d.id}"><b>${esc(n)}</b><small>${L('已有知识卡，点进去复习或「考我」', 'Knowledge card exists — open to review or get quizzed')}</small></a>`
+    : `<div class=card><b>${esc(n)}</b><button class=btn onclick="genDomainFromTarget('${t.id}', ${i})">${L('生成知识卡', 'Generate knowledge card')}</button></div>` }).join('') || emptyHTML('🗺', L('还没识别这个岗位涉及的领域', 'No domains detected for this role yet'), '', `javascript:detectDomains('${t.id}')|${L('从 JD 识别领域', 'Detect domains from JD')}`)}
 <button onclick="detectDomains('${t.id}')">${t.domains?.length ? L('重新识别领域', 'Re-detect domains') : L('从 JD 识别领域', 'Detect domains from JD')}</button>
-<h2>${L('定制简历', 'Tailored resume')}</h2>
+<h2 id="sres">${L('定制简历', 'Tailored resume')}</h2>
 ${t.tailored ? `<details><summary>${L('查看定制版', 'View tailored version')}</summary><pre>${esc(t.tailored)}</pre><button onclick="copyTailored('${t.id}')">${L('复制', 'Copy')}</button></details>` : ''}
 <button onclick="tailor('${t.id}')">${t.tailored ? L('重新生成', 'Regenerate') : L('按 JD 生成定制简历', 'Generate tailored resume from JD')}</button>
-<h2>${L('面经情报', 'Interview intel')}</h2>
+<h2 id="sintel">${L('面经情报', 'Interview intel')}</h2>
 ${t.intel ? `<div class="card md">${md(t.intel)}</div>` : ''}
 <textarea id=intel rows=4 placeholder="${esc(L('粘贴小红书 / 牛客面经原文，可多篇', 'Paste interview-experience posts (Xiaohongshu / Nowcoder), multiple allowed'))}"></textarea>
 <button onclick="addIntel('${t.id}')">${L('AI 提炼', 'AI digest')}</button>
-<h2>${L('练习记录', 'Mock sessions')}</h2>
-${[...t.sessions].reverse().map(s => `<a class="row more" href="#/s/${t.id}/${s.id}">${new Date(s.date).toLocaleString()}<span class=stars>${'★'.repeat(s.rating)}</span></a>`).join('') || `<small>${L('暂无，点上面「开始模拟面试」', 'None yet — tap "Start mock interview" above')}</small>`}
+<h2 id="slog">${L('练习记录', 'Mock sessions')}</h2>
+${[...t.sessions].reverse().map(s => `<a class="row more" href="#/s/${t.id}/${s.id}">${new Date(s.date).toLocaleString()}<span class=stars>${'★'.repeat(s.rating)}</span></a>`).join('') || emptyHTML('🎙', L('暂无练习记录', 'No mock sessions yet'), L('点上面「开始模拟面试」', 'Tap "Start mock interview" above'))}
 <div class=footer><button class=danger onclick="delTarget('${t.id}')">${L('删除这个岗位', 'Delete this target role')}</button></div>`
 }
 
@@ -1279,29 +1315,29 @@ const gapPage = (t, i) => {
   const g = t.gaps[i]
   if (!g) return targetPage(t)
   const st = g.study
-  return `${back('#/t/' + t.id, t.company)}<h1 class=req>${icon(g)} ${esc(g.requirement)}</h1>
-<div class="card gapc ${g.strength || 'none'}"><small>${L('简历证据', 'Resume evidence')}</small><div>${esc(g.evidence || L('简历里没找到能证明这一条的经历', 'No resume evidence found for this requirement'))}</div>
-<small class=lbl>${L('面试官追问', 'Interviewer follow-up')}</small><div><b>${esc(g.probe)}</b></div></div>
+  // UI 第 3 期（§5-7）：卡片式题板（题干+三态徽标+证据+追问引言）；概念行化；气泡/工具行/composer 抽屉同考我
+  return `${back('#/t/' + t.id, t.company)}<div class="qboard ${g.strength || 'none'}"><span class="qbadge">${icon(g)} ${({ strong: L('有力', 'Strong'), weak: L('薄弱', 'Weak') })[g.strength] || L('缺失', 'Missing')}</span><h1 class=req>${esc(g.requirement)}</h1>
+<small>${L('简历证据', 'Resume evidence')}</small><div class="qev">${esc(g.evidence || L('简历里没找到能证明这一条的经历', 'No resume evidence found for this requirement'))}</div>
+<blockquote class="qprobe">${esc(g.probe)}</blockquote></div>
 <h2>${L('相关概念', 'Key concepts')} <small>${L('点一个让 AI 展开讲', 'Tap one for a deep dive from AI')}</small></h2>
-${st ? `<div class=concepts>${st.concepts.map((c, k) => `<a class="card more" href="javascript:askConcept(${k})"><b>${esc(c.name)}</b><div class=clamp>${mdInline(txt(c.explain))}</div></a>`).join('')}</div>` : `<small>${L('生成中…', 'Generating…')}</small>`}
-<h2>${L('回答思路', 'Answer approach')} ${st ? `<button class=link onclick="genStudy(true)">${L('重新生成', 'Regenerate')}</button>` : ''}</h2>
+${st ? st.concepts.map((c, k) => `<a class="row more" href="javascript:askConcept(${k})"><b>${esc(c.name)}</b><small class="clamp">${mdInline(txt(c.explain))}</small></a>`).join('') : `<small>${L('生成中…', 'Generating…')}</small>`}
+<h2>${L('回答思路', 'Answer approach')} ${st ? `<button class="link" onclick="genStudy(true)">${L('重新生成', 'Regenerate')}</button>` : ''}</h2>
 ${st ? `<div class="card md">${md(txt(st.approach))}</div>` : `<small>${L('生成中…', 'Generating…')}</small>`}
 <h2>${L('问 AI', 'Ask AI')} ${g.chat?.length ? `<button class="link danger" onclick="clearGapChat()">${L('清空对话', 'Clear chat')}</button>` : ''}</h2>
-<div id=chat>${(g.chat || []).map((m, i) => m.role === 'user' ? `<div class="msg user">${esc(m.content)}</div>` : `<div class="msg assistant md">${md(m.content)}${transHTML(m, `trGapMsg(this, ${i})`)}</div>`).join('') || `<small>${L('点上面的概念，或用下面的快捷提问开始', 'Tap a concept above, or use a quick prompt below')}</small>`}</div>
+<div id=chat>${(g.chat || []).map((m, j) => m.role === 'user' ? `<div class="msg2 me">${esc(m.content)}</div>` : `<div class="msg2 ai md">${md(m.content)}${hasEn(m) ? transHTML(m, `trGapMsg(this, ${j})`) : ''}<div class="msgtools">${!hasEn(m) ? `<button class="ml" onclick="event.stopPropagation();trGapMsg(this, ${j})">${L('译 EN', 'Translate to EN')}</button>` : ''}</div></div>`).join('') || `<small>${L('点上面的概念，或「＋」快捷提问开始', 'Tap a concept above, or use the "+" quick prompts')}</small>`}</div>
 <div class=composer>
-<div class=chips>${ASKS().map((q, k) => `<button class=chip onclick="askPreset(${k})">${esc(q)}</button>`).join('')}</div>
-<div class=bar><textarea id=answer rows=1 placeholder="${esc(L('问 AI，或写下你的回答让它点评', 'Ask AI, or write your answer for critique'))}" oninput="grow(this)"></textarea><button class=primary onclick="askGap()">${L('发送', 'Send')}</button></div>
+<button class="qadd" aria-expanded="false" onclick="const q=this.nextElementSibling; q.hidden=!q.hidden; this.textContent=q.hidden?'＋':'✕'; this.setAttribute('aria-expanded', String(!q.hidden))">＋</button>
+<div id="qdrawer" class="chips pad" hidden>${ASKS().map((q, k) => `<button class=chip onclick="askPreset(${k})">${esc(q)}</button>`).join('')}</div>
+<div class="bar"><textarea id=answer rows=1 placeholder="${esc(L('问 AI，或写下你的回答让它点评', 'Ask AI, or write your answer for critique'))}" oninput="grow(this)"></textarea><button class=primary onclick="askGap()">${L('发送', 'Send')}</button></div>
 ${(g.study || g.chat?.length) ? assess(`g:${t.id}:${i}`) : ''}
 </div>`
 }
 
-const interviewPage = t => `${back('#/t/' + t.id)}<h1>${esc(title(t))}</h1>
+const interviewPage = t => `<div class="top ivtop"><a href="#/t/${t.id}">‹ ${L('返回', 'Back')}</a><span class="ivttl">${esc(title(t))}</span><button class="link danger" onclick="endInterview()">${L('结束面试', 'End interview')}</button></div>
 <div id=chat></div>
 <div id=controls class=composer>
   <textarea id=answer rows=2 placeholder="${esc(L('语音或打字回答', 'Speak or type your answer'))}" oninput="grow(this)"></textarea>
-  <button id=mic class=primary onclick="toggleMic()">${L('🎙 语音回答', '🎙 Speak')}</button>
-  <button onclick="sendAnswer()">${L('发送', 'Send')}</button>
-  <button onclick="endInterview()">${L('结束面试', 'End interview')}</button>
+  <div class="ivrow"><button id=mic class=primary onclick="toggleMic()">${L('🎙 语音回答', '🎙 Speak')}</button><button onclick="sendAnswer()">${L('发送', 'Send')}</button></div>
 </div>
 <div id=review></div>`
 
@@ -1327,6 +1363,7 @@ function route() {
   stopVoice()
   hideSheet?.()
   closeSearch() // 搜索浮层随导航关闭（qsGo 已先关，此处兜其余跳转路径）
+  $('#pageerr')?.remove() // 页内错误条换页即清
   const [, page = '', id, sub] = location.hash.split('/')
   const t = id && target(id)
   $('#app').innerHTML =
@@ -1412,7 +1449,7 @@ const saveResume = () => withSave(async () => {
 
 function analyze() {
   const [company, role, jd] = ['#company', '#role', '#jd'].map(s => $(s).value.trim())
-  if (!company || !role || !jd) return alert(L('公司、岗位、JD 都要填', 'Company, role and JD are all required'))
+  if (!company || !role || !jd) return pageErr(L('公司、岗位、JD 都要填', 'Company, role and JD are all required'))
   const [, page, jobId] = location.hash.split('/') // 从岗位雷达建的，记下来源岗位
   const from = location.hash || '#/' // 发起页：完成时已离开就不再强制拽人跳转，通知「查看」可跳
   const t = { id: crypto.randomUUID(), company, role, jd, gaps: [], tailored: '', intel: '', sessions: [],
@@ -1443,7 +1480,7 @@ const tailor = id => withBusy('t:' + id, async () => {
 
 function addIntel(id) {
   const raw = $('#intel')?.value.trim()
-  if (!raw) return alert(L('先粘贴面经原文', 'Paste the interview-experience text first'))
+  if (!raw) return pageErr(L('先粘贴面经原文', 'Paste the interview-experience text first'))
   withBusy('t:' + id, async () => {
     const t = target(id)
     // P2-2'：intel 是追加式累积，半截摘要一旦入库就永久污染 → 截断不并入，提示重试（同 tailor 第 2 期改 throw）
@@ -1455,7 +1492,7 @@ function addIntel(id) {
   }, { doneHash: '#/t/' + id })
 }
 
-const copyTailored = id => navigator.clipboard.writeText(target(id).tailored).then(() => alert(L('已复制', 'Copied')))
+const copyTailored = id => navigator.clipboard.writeText(target(id).tailored).then(() => toast(L('已复制', 'Copied')))
 
 function delTarget(id) {
   if (!confirm(L('删除这个岗位和它的所有练习记录？', 'Delete this target role and all its mock sessions?'))) return
@@ -1606,11 +1643,11 @@ function delNote(id) {
 const historyPage = () => {
   const es = [...(S.explains || [])].reverse() // 新的排前面
   return `${back('#/me', L('我的', 'Me'))}<h1>${L('讲解历史', 'Explanation history')} <small>${L(`${es.length} 条`, `${es.length} records`)}</small></h1>
-${es.map(e => `<div class="card"><b>${esc(e.term)}</b> <small style="display:inline">${esc(e.src || '')} · ${new Date(e.at).toLocaleString()}</small>
+${es.map(e => `<details class="card hfold"><summary><b>${esc(e.term)}</b> <small>${esc(e.src || '')} · ${new Date(e.at).toLocaleString()}</small></summary>
 <div class=md>${md(e.explain || '')}</div>
 ${deepHTML(e)}
 ${transHTML(e, `trExplain(this, '${e.id}')`)}
-<div class=chips><button class="chip on" onclick="noteTerm(${esc(JSON.stringify(e.term))}, ${esc(JSON.stringify(e.deep || e.explain || ''))}, ${esc(JSON.stringify(e.src || ''))})">${L('📒 记到笔记', '📒 Save to notes')}</button></div></div>`).join('') || `<small>${L('还没有讲解记录。阅读课程或 AI 回答时划词点「讲解」，每次都会记到这里', 'No explanations yet. Select text while reading and tap "Explain" — every one is logged here')}</small>`}
+<div class=chips><button class="chip on" onclick="noteTerm(${esc(JSON.stringify(e.term))}, ${esc(JSON.stringify(e.deep || e.explain || ''))}, ${esc(JSON.stringify(e.src || ''))})">${L('📒 记到笔记', '📒 Save to notes')}</button></div></details>`).join('') || emptyHTML('📖', L('还没有讲解记录', 'No explanations yet'), L('阅读课程或 AI 回答时划词点「讲解」，每次都会记到这里', 'Select text while reading and tap "Explain" — every one is logged here'))}
 ${es.length ? `<div class=footer><button class=danger onclick="clearExplains()">${L('清空讲解历史', 'Clear explanation history')}</button></div>` : ''}`
 }
 
@@ -1760,11 +1797,24 @@ function qsFilter() { // input 事件实时过滤：label+sub 小写包含；空
   qsSel = 0
   qsPaint()
 }
+// 五类 16px 类型图标（§5-8）：领域=分层圆、节=文档行、目标=公文包、笔记=书签、知识卡=卡面
+const QS_ICONS = {
+  domain: '<circle cx="8" cy="8" r="6.2"/><circle cx="8" cy="8" r="3.2"/>',
+  section: '<path d="M3.5 2.5h9v11h-9z"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"/>',
+  target: '<rect x="2.5" y="4.5" width="8" height="8" rx="1.5"/><path d="M5 4.5V3h3v1.5M10.5 7.5h3v3h-3"/>',
+  note: '<path d="M4 2.5h8v11l-4-2.5-4 2.5z"/>',
+  card: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M2.5 6.5h11"/>',
+}
+const qMark = (label, q) => { // 匹配片段 <mark> 高亮：小写定位、分段转义，不引入任意 HTML
+  const at = q ? String(label).toLowerCase().indexOf(String(q).toLowerCase()) : -1
+  return at < 0 || !q ? esc(label) : esc(label.slice(0, at)) + '<mark>' + esc(label.slice(at, at + q.length)) + '</mark>' + esc(label.slice(at + q.length))
+}
 function qsPaint() {
   const el = $('#qsres')
   if (!el) return
+  const q = String($('#qsbox')?.value || '').trim()
   el.innerHTML = qsRes.length
-    ? qsRes.map((r, i) => `<a class="qsrow${i === qsSel ? ' on' : ''}" href="javascript:qsGo(${i})"><b>${esc(r.label)}</b><small>${esc(r.sub)}</small></a>`).join('')
+    ? qsRes.map((r, i) => `<a class="qsrow${i === qsSel ? ' on' : ''}" href="javascript:qsGo(${i})"><svg class="qsico" viewBox="0 0 16 16" aria-hidden="true">${QS_ICONS[r.type] || QS_ICONS.domain}</svg><span class="qsmain"><b>${qMark(r.label, q)}</b><small>${esc(r.sub)}</small></span></a>`).join('')
     : `<div class="qsrow none"><small>${L('无匹配结果', 'No matches')}</small></div>`
 }
 function qsGo(i) { // 直达并关浮层（hash 变更 → route 兜底再关一次）
@@ -1803,12 +1853,12 @@ ${readingHTML()}
 <h2 id="rdue">${L('今日待复习', 'Due today')} <small>${L('到期的知识点，不会的排前面', 'Due items, weakest first')}</small></h2>
 ${due.slice(0, 12).map(x => `<a class="row more bar-${x.m === 0 ? 'bad' : x.m === 1 ? 'warn' : 'ok'}" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('☕', L('今天没有到期的复习', 'Nothing due today'), L('练下面的领域卡，或等每日一题', 'Practice a domain card below, or wait for the daily question'))}
 <h2 id="rwrong">${L('错题本', 'Mistakes')} <small>${L('面试没答好的和自评「还不会」的', 'Missed in mocks, or self-rated "not yet"')}</small></h2>
-${wrong.slice(0, 12).map(x => `<a class="row more bar-bad" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('🛡', L('还没有错题', 'No mistakes'), L('保持', 'Keep it up'))}
-<h2>${L('领域卡', 'Domain cards')} <small>${L(`本周共练 ${weekDone()} 次 · 概念笔记 ${S.notes?.length || 0} 条`, `${weekDone()} reps this week · ${S.notes?.length || 0} notes`)}</small></h2>
+${wrong.slice(0, 12).map(x => `<a class="row more bar-bad" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('🛡', L('还没有错题', 'No mistakes'), L('面试没答好的和自评「还不会」的都会收进来', 'Missed-in-mock and self-rated "not yet" items collect here'))}
+<h2 id="sdom">${L('领域卡', 'Domain cards')} <small>${L(`本周共练 ${weekDone()} 次 · 概念笔记 ${S.notes?.length || 0} 条`, `${weekDone()} reps this week · ${S.notes?.length || 0} notes`)}</small></h2>
 ${(S.domains || []).map(d => { const ol = d.outline || []
   const m = ol.filter((_, i) => S.practice?.items[`ds:${d.id}:${i}`]?.m === 2).length
   const qn = (d.quiz || '').split('\n').filter(Boolean).length
-  return `<a class="row more dcard" href="#/d/${d.id}">${ringHTML(m, ol.length)}<span class="dmain"><b>${esc(d.name)}</b><small>${ol.length ? L(`课程 ${m}/${ol.length} 节 · `, `Course ${m}/${ol.length} · `) : ''}${L(`${qn} 道建模题`, `${qn} design questions`)}</small></span></a>` }).join('') || emptyHTML('🗺', L('还没有领域卡', 'No domain cards yet'), L('到目标岗位页「从 JD 识别领域」后生成', "Generate from a target role's JD"))}
+  return `<a class="row more dcard" href="#/d/${d.id}">${ringHTML(m, ol.length)}<span class="dmain"><b>${esc(d.name)}</b><small>${ol.length ? L(`课程 ${m}/${ol.length} 节 · `, `Course ${m}/${ol.length} · `) : ''}${L(`${qn} 道建模题`, `${qn} design questions`)}</small></span></a>` }).join('') || emptyHTML('🗺', L('还没有领域卡', 'No domain cards yet'), L('到目标岗位页「从 JD 识别领域」后生成', "Generate from a target role's JD"), `#/d/new|${L('＋ 直接添加', '+ Add one now')}`)}
 <a class="btn primary wide" href="#/d/new">${L('＋ 添加领域', '+ Add domain')}</a>`
 }
 
@@ -1855,7 +1905,7 @@ const genDomainFromTarget = (tid, i) => { // key 挂目标槽位而非新领域 
 
 const addDomain = () => withSave(async () => {
   const name = $('#dname').value.trim()
-  if (!name) return alert(L('领域名要填', 'Domain name is required'))
+  if (!name) return pageErr(L('领域名要填', 'Domain name is required'))
   S.domains ??= []
   const facts = $('#dfacts').value.trim()
   S.domains.push({ id: crypto.randomUUID(), name, facts, quiz: quizOf(facts), chat: [] })
@@ -1938,7 +1988,7 @@ async function markJob(id, s) {
   const y = scrollY
   route()
   scrollTo(0, y)
-  try { await save() } catch (e) { alert(L('保存失败：', 'Save failed: ') + e.message) }
+  try { await save() } catch (e) { pageErr(L('保存失败：', 'Save failed: ') + e.message) }
 }
 
 // ---------- 行情：岗位库统计（单色横条，标签用文字色） ----------
@@ -1952,9 +2002,9 @@ const bars = (rows, unit = '') => { const max = Math.max(...rows.map(r => r[1]),
 const group = (m, key, val) => { const g = {}; for (const j of m) { const k = key(j) || L('其他', 'Other'); (g[k] ??= []).push(val(j)) } return g }
 
 const marketPage = () => {
-  if (J === null || J === false) return `${back('#/jobs', L('岗位', 'Jobs'))}<h1>${L('行情', 'Market')}</h1>${J === null ? loading() : `<small>${L('没有岗位数据', 'No job data')}</small>`}`
+  if (J === null || J === false) return `${back('#/jobs', L('岗位', 'Jobs'))}<h1>${L('行情', 'Market')}</h1>${J === null ? loading() : emptyHTML('📡', L('没有岗位数据', 'No job data'))}`
   const m = J.filter(j => j.matched)
-  if (!m.length) return `${back('#/')}<h1>${L('行情', 'Market')}</h1><small>${L('还没有符合条件的岗位', 'No matching jobs yet')}</small>`
+  if (!m.length) return `${back('#/')}<h1>${L('行情', 'Market')}</h1>${emptyHTML('📡', L('还没有符合条件的岗位', 'No matching jobs yet'))}`
   const pay = m.map(j => j.salary_max_k).filter(v => v != null)
   const nm = m.length - pay.length
   const bonus = m.map(j => (j.salary_desc || '').match(/·(\d+)薪/)?.[1]).filter(Boolean)
@@ -2077,7 +2127,7 @@ function sendAnswer() {
 }
 
 function endInterview() {
-  if (iv.messages.length < 3) return alert(L('至少答一轮再结束', 'Answer at least one round before ending'))
+  if (iv.messages.length < 3) return pageErr(L('至少答一轮再结束', 'Answer at least one round before ending'))
   stopVoice()
   withBusy('iv', async () => { // 与 sendAnswer 同把锁：回答在途时结束会拿到不完整记录——拒绝并提示（原来静默无反馈）
     const transcript = iv.messages.map(m => (m.role === 'user' ? L('候选人', 'Candidate') : L('面试官', 'Interviewer')) + L('：', ': ') + m.content).join('\n')
@@ -2086,7 +2136,7 @@ function endInterview() {
     if (ctl) ctl.hidden = true
     if (rev) { // 已离开面试页：复盘只留 iv 内存（回来即重置，第 3 期定语义），别对 null 赋值炸掉
       rev.innerHTML = `<h2>${L('复盘', 'Debrief')}</h2>${reviewHTML(iv.review, true)}
-<p>${L('自评这一轮后保存：', 'Rate this round to save:')}</p>${[1, 2, 3, 4, 5].map(n => `<button onclick="saveSession(${n})">${'★'.repeat(n)}</button>`).join('')}
+<div class="raterow"><span>${L('自评这一轮后保存：', 'Rate this round to save:')}</span>${[1, 2, 3, 4, 5].map(n => `<button class="starbtn" onclick="saveSession(${n})" aria-label="${n}">${'★'.repeat(n)}</button>`).join('')}</div>
 <button class=danger onclick="location.hash='#/t/${iv.t.id}'">${L('丢弃', 'Discard')}</button>`
       rev.scrollIntoView()
     }
@@ -2118,7 +2168,7 @@ function speak(text) {
 
 function toggleMic() {
   if (rec) { rec.sendOnEnd = true; return rec.stop() } // 等最后一段结果到了再在 onend 里发送
-  if (!SR) return alert(L('这个浏览器不支持语音识别，换 Safari / Chrome，或者直接打字', 'This browser does not support speech recognition — use Safari/Chrome, or just type'))
+  if (!SR) return pageErr(L('这个浏览器不支持语音识别，换 Safari / Chrome，或者直接打字', 'This browser does not support speech recognition — use Safari/Chrome, or just type'))
   speechSynthesis.cancel()
   const r = rec = new SR()
   r.lang = voiceLang()
@@ -2126,7 +2176,7 @@ function toggleMic() {
   r.interimResults = true
   const before = $('#answer').value
   r.onresult = e => { $('#answer').value = before + [...e.results].map(x => x[0].transcript).join('') }
-  r.onerror = e => { if (!['aborted', 'no-speech'].includes(e.error)) alert(L('语音识别出错：', 'Speech recognition error: ') + e.error) }
+  r.onerror = e => { if (!['aborted', 'no-speech'].includes(e.error)) pageErr(L('语音识别出错：', 'Speech recognition error: ') + e.error) }
   r.onend = () => {
     rec = null
     if ($('#mic')) $('#mic').textContent = L('🎙 语音回答', '🎙 Speak')
