@@ -86,6 +86,7 @@
   --fs-subhead: 14px;  /* 卡片正文/按钮/chip */
   --fs-footnote: 13px; /* meta/小字 */
   --fs-micro: 12px;    /* pill/标签/tab */
+  --fs-icon: 20px;     /* 图标档（tab .ico/空态图标/闪卡词条）：非文字阶梯，值不随主题 */
   /* 间距 4px 网格 8 档 */
   --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
   --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 64px;
@@ -127,7 +128,7 @@ h2 small, small { font-weight: normal; opacity: .65; }
         padding: var(--sp-1) 0 calc(var(--sp-1) + env(safe-area-inset-bottom)); background: var(--bar);
         -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
 #tabs a { position: relative; display: grid; place-items: center; gap: 1px; font-size: var(--fs-micro); color: var(--text-2); opacity: .62; padding: var(--sp-1) 14px; }
-#tabs a .ico { font-size: 20px; }
+#tabs a .ico { font-size: var(--fs-icon); }
 #tabs a.on { opacity: 1; color: var(--accent); }
 #tabs a.on::after { content: ""; position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: var(--sp-5); height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
 body.notabs #tabs { display: none; }
@@ -275,7 +276,7 @@ a.more::after { content: "›"; position: absolute; right: var(--sp-3); top: 50%
 #selbar.show, #sheet.show { opacity: 1; visibility: visible; transform: translateX(-50%) translateY(0); }
 #selbar { display: flex; gap: var(--sp-2); padding: var(--sp-2); border-radius: var(--r-full); background: var(--bar);
   -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border: 1px solid var(--line); }
-#sheet { border-radius: 14px; overflow: hidden; max-height: 60vh; overflow-y: auto; padding: var(--sp-1); }
+#sheet { border-radius: var(--r-lg); overflow: hidden; max-height: 60vh; overflow-y: auto; padding: var(--sp-1); }
 #sheet.pin { z-index: var(--z-pin); } /* 固定期间压过 tabs/pop/busy/panel/search/toast */
 #sheet .card { margin: 0; box-shadow: var(--shadow-3); background: var(--surface-3); border: 1px solid var(--line); } /* 不透明浮层实底：下层文字不再透出 */
 #sheet .chips { flex-wrap: wrap; } /* 深度折叠块就地替换按钮后占整行，不与其余 chip 挤一条横向滚动带 */
@@ -292,7 +293,7 @@ a.more::after { content: "›"; position: absolute; right: var(--sp-3); top: 50%
            transform: translateX(-50%) translateY(8px); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out), visibility var(--dur-2); } /* 让出 tabbar；抬到 90px 让出划词带；可拖（touch-action:none 防拖动滚页） */
 #busybar .chev { opacity: .5; font-size: var(--fs-micro); }
 #busypanel { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(140px + env(safe-area-inset-bottom));
-             z-index: var(--z-panel); min-width: 250px; max-width: 86%; padding: var(--sp-1); border-radius: 14px;
+             z-index: var(--z-panel); min-width: 250px; max-width: 86%; padding: var(--sp-1); border-radius: var(--r-lg);
              background: var(--surface-3); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
              border: 1px solid var(--line); box-shadow: var(--shadow-3); font-size: var(--fs-subhead); } /* 默认锚在 bar 上方；bar 拖走后 placePanel 按 bar 矩形现算+方向自适应 */
 #busypanel .phead { padding: 6px var(--sp-3) 2px; font-weight: 600; }
@@ -352,3 +353,100 @@ body.busy #busybar { opacity: 1; visibility: visible; transform: translateX(-50%
 .qsrow.on { background: var(--accent); color: var(--on-accent); } /* ↑↓/初始选中行 */
 .qsrow.on small { color: var(--on-accent); opacity: .8; }
 .qsrow.none { cursor: default; }
+
+/* ============================================================================
+   UI 第 2 期（2026-12-10-04）：高频页组件——练习/首页数字带·空态·进度环·语义条、
+   ds 吸顶进度+底部操作栏+阅读排版、d 三态大纲+气泡+抽屉、jobs 四段式+吸顶筛选。
+   越界红线：全部新类或页面作用域选择器，不动共享类（低频页像素零变）。
+   ========================================================================== */
+
+/* ---- 15. 数字带（首页/练习：去卡片框一行 N 段，竖发丝分隔） ---- */
+.statband { display: flex; margin: var(--sp-2) 0 var(--sp-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.statband .stat { flex: 1; min-width: 0; display: grid; place-items: center; gap: 1px; padding: var(--sp-2) var(--sp-1); color: inherit; text-align: center; border: 0; background: none; cursor: pointer; font: inherit; min-height: 56px; }
+.statband .stat + .stat { border-left: 1px solid var(--line); }
+.statband .stat b { font-size: var(--fs-title); font-variant-numeric: tabular-nums; line-height: 1.2; }
+.statband .stat b i { font-style: normal; font-size: var(--fs-footnote); opacity: .55; }
+.statband .stat b.hot { color: var(--warn); }
+.statband .stat small { font-size: var(--fs-micro); color: var(--text-3); }
+
+/* ---- 16. 空态组件（§3-10：图标+一句话+行动按钮） ---- */
+.empty { display: grid; place-items: center; gap: var(--sp-1); padding: var(--sp-6) var(--sp-4); text-align: center; color: var(--text-2); }
+.empty .eico { font-size: var(--fs-icon); opacity: .5; }
+.empty p { margin: 0; font-size: var(--fs-subhead); }
+.empty small { font-size: var(--fs-footnote); color: var(--text-3); }
+
+/* ---- 17. 语义色条列表行（练习：待复习/错题）与进度环领域卡 ---- */
+.row.bar-bad { border-left: 4px solid var(--bad); }
+.row.bar-warn { border-left: 4px solid var(--warn); }
+.row.bar-ok { border-left: 4px solid var(--ok); }
+.dcard { display: flex; align-items: center; gap: var(--sp-3); }
+.dcard .dmain { flex: 1; min-width: 0; display: block; }
+.ring { width: 44px; height: 44px; flex: none; transform: rotate(-90deg); }
+.ring .rbg { fill: none; stroke: var(--card); stroke-width: 3.5; }
+.ring .rfg { fill: none; stroke: var(--accent); stroke-width: 3.5; stroke-linecap: round; }
+.ring text { transform: rotate(90deg); transform-origin: 18px 18px; font-size: 9.5px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
+
+/* ---- 18. ds 课程页：吸顶「第 N/M 节+进度」、目录按钮、底部操作栏、阅读排版 ---- */
+.dsbar { display: flex; align-items: center; gap: var(--sp-2); }
+.dsbar > a { font-size: var(--fs-subhead); min-height: 0; padding: var(--sp-1) 0; flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsbar .dspos { margin-left: auto; flex: none; font-size: var(--fs-footnote); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.dsbar .ptrack { flex: 1 1 48px; min-width: 32px; height: 4px; border-radius: 2px; background: var(--card); overflow: hidden; }
+.dsbar .ptrack i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+.tocbtn { font: inherit; font-size: var(--fs-footnote); line-height: 1.2; min-height: 36px; padding: var(--sp-1) var(--sp-3); margin: var(--sp-1) 0; border: 1px solid var(--line); border-radius: var(--r-full); background: var(--surface); color: var(--text-2); cursor: pointer; }
+#seccard .mh::before { content: ""; display: block; width: 18px; height: 3px; border-radius: 2px; background: var(--accent); margin-bottom: 2px; } /* 阅读排版：节内标题前 accent 短杠（只作用课程卡） */
+#seccard > div { margin-top: var(--sp-1); } /* 段间距微拉开（正文 1.69 行高之上） */
+.dsdock-spacer { height: 132px; } /* 给固定操作栏让位（两行：导航/考我 + 自评） */
+.dsdock { position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); z-index: var(--z-tabs);
+          max-width: 760px; margin: 0 auto; padding: var(--sp-2) var(--sp-4) var(--sp-1); background: var(--bar);
+          -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
+.dsdock .dock-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: var(--sp-2); align-items: center; }
+.dsdock .dock-nav, .dsdock .dock-quiz { font: inherit; font-size: var(--fs-subhead); line-height: 1.2; min-height: 44px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); border: 1px solid var(--line); background: var(--surface); color: var(--text-1); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.dsdock .dock-nav.off { opacity: .35; pointer-events: none; }
+.dsdock .dock-nav:last-child { justify-content: flex-end; }
+.dsdock .dock-quiz { background: var(--accent); color: var(--on-accent); border-color: transparent; flex: none; }
+.dsdock .assess { margin: var(--sp-2) 0 0; justify-content: center; }
+.dsdock .assess .chip { flex: 1; justify-content: center; min-height: 44px; }
+
+/* ---- 19. 领域页：大纲三态 + 气泡组件（§3-12）+ composer 抽屉 ---- */
+.secst { display: flex; align-items: center; gap: var(--sp-3); }
+.secst .stmain { flex: 1; min-width: 0; display: block; }
+.stico { width: 20px; height: 20px; flex: none; border-radius: 50%; border: 2px solid var(--line-strong); position: relative; }
+.st-new .stico { border-style: dashed; }
+.st-read .stico { border-color: var(--accent); }
+.st-done .stico { border-color: var(--ok); background: var(--ok); }
+.st-done .stico::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--surface); }
+.st-fuzzy .stico { border-color: var(--warn); }
+.st-fuzzy .stico::after { content: ""; position: absolute; left: -2px; top: -2px; width: 10px; height: 10px; border-radius: 50% 0 0; background: var(--warn); }
+.st-no .stico { border-color: var(--bad); }
+.st-no .stico::after, .st-no .stico::before { content: ""; position: absolute; left: 50%; top: 50%; width: 10px; height: 2px; background: var(--bad); transform: translate(-50%, -50%) rotate(45deg); }
+.st-no .stico::before { transform: translate(-50%, -50%) rotate(-45deg); }
+#chat .msg2 { padding: var(--sp-2) var(--sp-3); margin: var(--sp-2) 0; border-radius: 14px; max-width: 88%; white-space: pre-wrap; width: fit-content; }
+#chat .msg2.me { background: var(--accent-soft); color: var(--text-1); margin-left: auto; border: 1px solid transparent; }
+#chat .msg2.ai { background: var(--surface); border: 1px solid var(--line); }
+#chat .msg2.ai .tren { border-top: none; border-bottom: 1px dashed var(--line); }
+#chat .msgtools { display: flex; gap: var(--sp-2); align-items: center; min-height: 32px; margin-top: var(--sp-1); padding-top: var(--sp-1); border-top: 1px dashed var(--line); flex-wrap: wrap; }
+.msgtools .ml { font: inherit; font-size: var(--fs-footnote); line-height: 1.2; min-height: 32px; padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--r-sm); background: var(--card); color: var(--text-2); cursor: pointer; }
+#chat .msgtools .tren, #chat .msgtools details.ansblk, #chat .msgtools details.deepblk { flex: 1 1 100%; } /* 译文/解答折叠完成后整行展开 */
+#chat .msgtools .chip { min-height: 32px; }
+.composer .qadd { font: inherit; font-size: var(--fs-body); line-height: 1.2; width: 36px; height: 36px; min-height: 36px; padding: 0; margin: 0 0 var(--sp-1); border-radius: var(--r-full); border: 1px solid var(--line); background: var(--surface); color: var(--text-1); cursor: pointer; flex: none; }
+.composer .qadd + .chips { margin: 0 0 var(--sp-1); }
+
+/* ---- 20. jobs 四段式卡片 + 筛选吸顶 ---- */
+.jobfilters { position: sticky; top: 0; z-index: var(--z-sticky); margin: 0 calc(-1 * var(--sp-4)); padding: var(--sp-2) var(--sp-4); background: var(--bar); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-bottom: 1px solid var(--line); }
+.jobfilters input { background: var(--surface); }
+.onerow { flex-wrap: nowrap; }
+.onerow .fdiv { flex: none; width: 1px; height: 20px; margin: auto var(--sp-1); background: var(--line-strong); }
+.jcard .jhead { display: flex; align-items: baseline; gap: var(--sp-2); }
+.jcard .jhead b { flex: 1; min-width: 0; }
+.jcard .jpay { display: flex; align-items: baseline; gap: var(--sp-2); margin: 2px 0; }
+.jcard .jpay .pay { float: none; margin: 0; }
+.jcard .jpay small { color: var(--text-2); }
+.jcard .tags .moren { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.jcard .jact { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--line); }
+.jcard .jact .btn, .jcard .jact a.btn { margin: 0; }
+.jcard .jact .chip { margin: 0; }
+
+/* ---- 21. 第 1 期留观顺手清（2026-12-10-04 §5） ---- */
+.chips.pad { padding: var(--sp-1) 0; } /* chip 命中 44 配套（只用在 2 期改过的页，全局翻留给 3 期统一） */
+.nrterm { font-size: var(--fs-icon); } /* noteReview 闪卡词条（原内联 20px，值不变） */
+.nrrev { font-size: var(--fs-body); } /* 原内联 16px，值不变 */

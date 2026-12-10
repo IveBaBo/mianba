@@ -592,6 +592,8 @@ const hasAns = m => m?.answer != null && String(m.answer).trim() !== ''
 const ansFold = m => `<details class=ansblk><summary>${L('参考答案', 'Reference answer')}</summary><div class="md">${md(m.answer)}</div></details>`
 const ansHTML = (m, id, i) => hasAns(m) ? ansFold(m)
   : `<button class="chip" onclick="event.stopPropagation();answerDrill(this, '${id}', ${i})">${L('解答', 'Answer')}</button>`
+// UI 第 2 期气泡工具行（§3-12）的「解答」位：未解答给 .ml 轻按钮（与译EN/复制同 32px 行），已解答给折叠块（渲染在内容区，由模板分别安放）
+const ansToolHTML = (m, id, i) => hasAns(m) ? '' : `<button class="ml" onclick="event.stopPropagation();answerDrill(this, '${id}', ${i})">${L('解答', 'Answer')}</button>`
 // 解答骨架同 translateRec：withBusy / 禁用变「解答中…」/ 成功就地换折叠 / 失败 finally 恢复可重点。
 // 生成档硬标准 24576/0.4/high（考我默认档 2048 必截断）；截断/空解答不入库；save 失败按 #7 惯例告知仅内存
 async function answerDrill(btn, id, i) {
@@ -941,7 +943,7 @@ const upcomingInterview = () => {
   const day = off => new Date(Date.now() + off * 86400e3).toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 10)
   return (S.targets || []).flatMap(t => t.stages || []).filter(e => ['test', 'i1', 'i2', 'i3', 'hr'].includes(e.s) && [day(0), day(1)].includes((e.at || '').slice(0, 10))).length
 }
-const avatarColor = n => `hsl(${[...n].reduce((a, c) => a + c.codePointAt(0), 0) % 360}, 50%, 42%)`
+const avatarColor = n => `hsl(${[...n].reduce((a, c) => a + c.codePointAt(0), 0) % 360}, 48%, 30%)` // UI 第 2 期对比度遗留修复：50%/42% 最差色相白字仅 2.7:1 → 48%/30% 全色相 ≥5.1:1（脚本实证）
 
 const home = () => {
   const todo = J === null ? null : J === false ? null : J.filter(VIEWS().todo[1]).length
@@ -950,12 +952,12 @@ const home = () => {
   const gapsN = S.targets.reduce((a, t) => a + t.gaps.length, 0)
   const iv = upcomingInterview()
   return `<h1>${L('面霸', 'Mianba')}</h1>
-<div class="tiles sm">
-  <a class="card tile" href="#/jobs"><small>${L('待看岗位', 'To review')}</small><b>${J === false ? '—' : (todo ?? '…')}</b></a>
-  <a class="card tile" href="#/jobs"><small>${L('今日新', 'New today')}</small><b>${fresh || '0'}</b></a>
-  <a class="card tile" href="#/"><small>${L('已准备', 'Prepared')}</small><b>${studied}<i>/${gapsN}</i></b></a>
-  <a class="card tile" href="#/"><small>${L('今明面试', 'Interviews')}</small><b class="${iv ? 'hot' : ''}">${iv || L('无', '0')}</b></a>
-  <a class="card tile" href="#/practice"><small>${L('待复习', 'Due')}</small><b class="${dueItems().length ? 'hot' : ''}">${dueItems().length}</b></a>
+<div class="statband">
+  <a class="stat" href="#/jobs"><b>${J === false ? '—' : (todo ?? '…')}</b><small>${L('待看岗位', 'To review')}</small></a>
+  <a class="stat" href="#/jobs"><b>${fresh || '0'}</b><small>${L('今日新', 'New today')}</small></a>
+  <a class="stat" href="#/"><b>${studied}<i>/${gapsN}</i></b><small>${L('已准备', 'Prepared')}</small></a>
+  <a class="stat" href="#/"><b class="${iv ? 'hot' : ''}">${iv || L('无', '0')}</b><small>${L('今明面试', 'Interviews')}</small></a>
+  <a class="stat" href="#/practice"><b class="${dueItems().length ? 'hot' : ''}">${dueItems().length}</b><small>${L('待复习', 'Due')}</small></a>
 </div>
 <h2>${L('目标岗位', 'Target roles')}</h2>
 ${S.targets.map(t => { const c = tally(t); const p = t.gaps.length ? Math.round(c.studied / t.gaps.length * 100) : 0
@@ -965,8 +967,14 @@ ${S.targets.map(t => { const c = tally(t); const p = t.gaps.length ? Math.round(
     <div class=meta>${pills(c)}<span>${L(`模拟 ${t.sessions.length} 次`, `${t.sessions.length} mock${t.sessions.length === 1 ? '' : 's'}`)}</span></div>
     <span class="pbar"><i style="width:${p}%"></i></span></span>
   ${stageNow(t) ? `<span class="pill ${t.stages.at(-1).s === 'offer' ? 'ok' : ''}">${stageNow(t)}</span>` : ''}
-  </a>` }).join('') || `<small>${L('还没有目标岗位，从岗位雷达里建一个', 'No target roles yet — create one from the job radar')}</small>`}
+  </a>` }).join('') || emptyHTML('🎯', L('还没有目标岗位', 'No target roles yet'), L('从岗位雷达里建一个', 'Create one from the job radar'), S.resume ? `#/new|${L('＋ 新建目标岗位', '+ New target role')}` : `#/jobs|${L('去岗位雷达', 'Go to job radar')}`)}
 ${S.resume ? `<a class="btn primary wide" href="#/new">${L('＋ 新建目标岗位', '+ New target role')}</a>` : ''}`
+}
+
+// 空态组件（§3-10：图标+一句话+行动按钮）——纯展示拼装，行为零碰
+const emptyHTML = (ico, line, sub, action = '') => {
+  const [href, label] = action ? action.split('|') : []
+  return `<div class="empty"><span class="eico">${ico}</span><p>${esc(line)}</p>${sub ? `<small>${esc(sub)}</small>` : ''}${href ? `<a class="btn" href="${href}">${esc(label)}</a>` : ''}</div>`
 }
 
 const domainsPage = () => `${back('#/')}<h1>${L('领域建模', 'Domain modeling')}</h1>
@@ -981,17 +989,22 @@ const domainPage = (id, qi) => {
   const d = S.domains?.find(x => x.id === id)
   if (!d) return domainsPage()
   const done = (d.outline || []).filter((_, i) => S.practice?.items[`ds:${d.id}:${i}`]?.m === 2).length
-  const stat = i => ({ [undefined]: '⬜', 0: '❌', 1: '⚠️', 2: '✅' })[S.practice?.items[`ds:${d.id}:${i}`]?.m]
+  // 三态图标+文字（§5-3 替 emoji）：st-new 未生成 / st-no 不会 / st-fuzzy 模糊 / st-done 掌握
+  const stOf = i => { const m = S.practice?.items[`ds:${d.id}:${i}`]?.m
+    if (!d.sections?.[i]) return ['st-new', L('未生成', 'not generated')]
+    return m === 2 ? ['st-done', L('已掌握', 'mastered')] : m === 1 ? ['st-fuzzy', L('模糊', 'fuzzy')] : m === 0 ? ['st-no', L('还不会', 'not yet')] : ['st-read', L('待学', 'unread')] }
   return `${back('#/domains')}<h1>${esc(d.name)} <small>${d.outline ? L(`课程 · 已掌握 ${done}/${d.outline.length} 节`, `Course · ${done}/${d.outline.length} mastered`) : L('课程', 'Course')}</small></h1>
-${d.outline ? d.outline.map((x, i) => `<a class="row more" href="#/ds/${d.id}/${i}"><b>${stat(i)} ${i + 1}. ${esc(x.t)}</b><small>${d.sections?.[i] ? Math.round(d.sections[i].content.length / 1000) + L('K 字 · ', 'K chars · ') + (S.practice?.items[`ds:${d.id}:${i}`]?.m != null ? L('已学', 'studied') : L('已生成待学', 'generated, unread')) : L('未生成', 'not generated')}</small></a>`).join('')
+${d.outline ? d.outline.map((x, i) => { const [st, stt] = stOf(i)
+  return `<a class="row more secst ${st}" href="#/ds/${d.id}/${i}"><span class="stico"></span><span class="stmain"><b>${i + 1}. ${esc(x.t)}</b><small>${d.sections?.[i] ? Math.round(d.sections[i].content.length / 1000) + L('K 字 · ', 'K chars · ') : ''}${stt}</small></span></a>` }).join('')
 : `<div class=card><small>${L('先按领域生成学习地图（12-15 节：全貌 → 实体深读 → 主流方案深读 → 难题专题 → 对比决策）', 'Generate a learning map first (12-15 sections: overview → entity deep dives → real-world design deep dives → hard-problem topics → comparison & decision tree)')}</small><button class=primary onclick="genOutline('${d.id}')">${L('生成学习地图', 'Generate learning map')}</button></div>`}
 <details><summary>${L('快速概览（单页知识卡）', 'Quick overview (one-page knowledge card)')}</summary><div class="card md">${d.facts ? md(d.facts) : `<small>${L('还没有', 'Nothing yet')}</small>`}</div>
 <button onclick="genDomainCard('${d.id}')">${d.facts ? L('重新生成知识卡', 'Regenerate knowledge card') : L('生成知识卡', 'Generate knowledge card')}</button>
 <details><summary>${L('编辑', 'Edit')}</summary><textarea id=dfacts rows=16>${esc(d.facts || '')}</textarea><button onclick="saveDomainFacts('${d.id}')">${L('保存', 'Save')}</button></details></details>
 <h2>${L('考我', 'Quiz me')} <small>${L('AI 出建模题，答完追问再点评', 'AI poses a design question, follows up, then critiques')}</small>${d.chat?.length ? `<button class="link danger" onclick="clearDrill('${d.id}')">${L('清空对话', 'Clear chat')}</button>` : ''}<button class="link" onclick="setCm(!cmOn())">${cmOn() ? L('结合真实系统出题：开', 'Real-system grounding: on') : L('结合真实系统出题：关', 'Real-system grounding: off')}</button></h2>
-<div id=chat>${(d.chat || []).map((m, i) => m.role === 'user' ? `<div class="msg user">${esc(m.content)}</div>` : `<div class="msg assistant md">${md(m.content)}${transHTML(m, `trDrillMsg(this, '${d.id}', ${i})`)}<button class="chip" onclick="event.stopPropagation();copyDrill(this, '${d.id}', ${i})">${L('复制', 'Copy')}</button>${ansHTML(m, d.id, i)}</div>`).join('') || `<small>${L('点「出一道建模题」开始', 'Tap "Give me a question" to start')}</small>`}</div>
+<div id=chat>${(d.chat || []).map((m, i) => m.role === 'user' ? `<div class="msg2 me">${esc(m.content)}</div>` : `<div class="msg2 ai md">${md(m.content)}${hasAns(m) ? ansFold(m) : ''}${hasEn(m) ? transHTML(m, `trDrillMsg(this, '${d.id}', ${i})`) : ''}<div class="msgtools">${!hasEn(m) ? `<button class="ml" onclick="event.stopPropagation();trDrillMsg(this, '${d.id}', ${i})">${L('译 EN', 'Translate to EN')}</button>` : ''}<button class="ml" onclick="event.stopPropagation();copyDrill(this, '${d.id}', ${i})">${L('复制', 'Copy')}</button>${ansToolHTML(m, d.id, i)}</div></div>`).join('') || `<small>${L('点「＋」抽屉里出一道建模题开始', 'Open the "+" drawer to get a question')}</small>`}</div>
 <div class=composer>
-<div class=chips><button class=chip onclick="askDrill('${d.id}', '${L('出一道建模题', 'Give me a question')}')">${L('出一道建模题', 'Give me a question')}</button><button class=chip onclick="askDrill('${d.id}', '${L('换一道更难或更偏工程落地的', 'A harder or more engineering-heavy one')}')">${L('换一道难的', 'A harder one')}</button></div>
+<button class="qadd" onclick="const q=this.nextElementSibling; q.hidden=!q.hidden; this.textContent=q.hidden?'＋':'✕'">＋</button>
+<div id="qdrawer" class="chips pad" hidden><button class=chip onclick="askDrill('${d.id}', '${L('出一道建模题', 'Give me a question')}')">${L('出一道建模题', 'Give me a question')}</button><button class=chip onclick="askDrill('${d.id}', '${L('换一道更难或更偏工程落地的', 'A harder or more engineering-heavy one')}')">${L('换一道难的', 'A harder one')}</button></div>
 <div class=bar><textarea id=answer rows=1 placeholder="${esc(L('答它出的题，或直接描述你的方案让它点评', 'Answer its question, or describe your design for critique'))}" oninput="grow(this)"></textarea><button class=primary onclick="askDrillSend('${d.id}')">${L('发送', 'Send')}</button></div>
 ${(d.chat || []).length ? assess(`dq:${d.id}:${qi ?? 0}`) : ''}
 </div>`
@@ -1011,11 +1024,20 @@ const sectionPage = (id, i) => {
   if (!d || !d.outline?.[i]) return domainsPage() // 领域/节已删或 hash 残缺：回落领域列表，不炸（同 domainPage/sessionPage 惯例）
   const sec = d?.sections?.[i]
   const heads = sec ? headsOf(sec.content).slice(0, 10) : []
-  return `${back('#/d/' + id, d.name)}<h1>${i + 1}. ${esc(d.outline?.[i]?.t || '...')}</h1>
-${sec ? `${heads.length > 1 ? `<div class=chips>${heads.map((h, k) => `<button class=chip onclick="jumpMh(${k})">${esc(h)}</button>`).join('')}</div>` : ''}
+  const M = d.outline.length, N = i + 1, pct = Math.round(N / M * 100)
+  const prev = i > 0 ? `<a class="dock-nav" href="#/ds/${id}/${i - 1}">‹ ${L('上一节', 'Prev')}</a>` : `<span class="dock-nav off">‹ ${L('上一节', 'Prev')}</span>`
+  const next = i < M - 1 ? `<a class="dock-nav" href="#/ds/${id}/${i + 1}">${L('下一节', 'Next')} ›</a>` : `<span class="dock-nav off">${L('下一节', 'Next')} ›</span>`
+  // UI 第 2 期 §5-2：吸顶「第 N/M 节 + 进度条」返回栏（吸顶吸走原 back 的活）；锚点 chips 收「本页目录」折叠；
+  // 底部固定操作栏 = 上一节/自评三键（assess 复用，行为零碰）/下一节 + 就这节考我并入
+  return `<div class="top dsbar"><a href="#/d/${id}">‹ ${esc(d.name)}</a><span class="dspos">${L(`第 ${N}/${M} 节`, `Sec ${N}/${M}`)}</span><span class="ptrack"><i style="width:${pct}%"></i></span></div>
+<h1>${N}. ${esc(d.outline?.[i]?.t || '...')}</h1>
+${sec ? `${heads.length > 1 ? `<button class="tocbtn" onclick="this.nextElementSibling.hidden = !this.nextElementSibling.hidden">${L('☰ 本页目录', '☰ On this page')}</button><div id="toc" class="chips pad" hidden>${heads.map((h, k) => `<button class=chip onclick="jumpMh(${k})">${esc(h)}</button>`).join('')}</div>` : ''}
 <div class="card md" id=seccard>${md(sec.content)}</div>
-<div class=chips><button class="chip" onclick="drillSection('${id}', ${i})">${L('🎤 就这节考我', '🎤 Quiz me on this')}</button></div>
-${assess(`ds:${id}:${i}`)}` : `${loading(L('正在生成本节内容（约 1-3 分钟）…', 'Generating this section (about 1-3 min)…'))}
+<div class="dsdock-spacer"></div>
+<div class="dsdock">
+  <div class="dock-row">${prev}<button class="dock-quiz" onclick="drillSection('${id}', ${i})">${L('🎤 就这节考我', '🎤 Quiz me')}</button>${next}</div>
+  ${assess(`ds:${id}:${i}`)}
+</div>` : `${loading(L('正在生成本节内容（约 1-3 分钟）…', 'Generating this section (about 1-3 min)…'))}
 <button onclick="genSection('${id}', ${i})">${L('重新生成', 'Regenerate')}</button>`}
 `
 }
@@ -1157,25 +1179,26 @@ async function fillJD(id) {
 
 const jobsPage = () => `${back('#/')}<h1>${L('岗位雷达', 'Job radar')} <button class=link onclick="location.hash='#/market'">${L('行情 ›', 'Market ›')}</button></h1>
 ${J === null ? loading() : J === false ? `<small>${L('服务器没接巡检数据（JOBS_DB）', 'Server has no job data (JOBS_DB not configured)')}</small>` : `
-<input id=jq type=search placeholder="${esc(L('搜公司 / 职位 / 技能 / 区域 / 职位描述', 'Search company / title / skills / area / JD'))}" value="${esc(jf.q)}" oninput="jf.q = this.value; renderJobs()">
-<div class=chips>${Object.entries(VIEWS()).map(([k, [name, f]]) => `<button class="chip ${jf.view === k ? 'on' : ''}" onclick="jf.view = '${k}'; renderJobs(this)">${name} ${J.filter(f).length}</button>`).join('')}</div>
-<div class=chips><button class="chip ${jf.sort === 'new' ? 'on' : ''}" onclick="jf.sort = 'new'; renderJobs(this)">${L('按发现时间', 'Newest first')}</button><button class="chip ${jf.sort === 'pay' ? 'on' : ''}" onclick="jf.sort = 'pay'; renderJobs(this)">${L('按薪资上限', 'Top salary')}</button><button class="chip ${jf.sort === 'score' ? 'on' : ''}" onclick="jf.sort = 'score'; renderJobs(this)">${L('按匹配度', 'Best match')}</button></div>
+<div class="jobfilters"><input id=jq type=search placeholder="${esc(L('搜公司 / 职位 / 技能 / 区域 / 职位描述', 'Search company / title / skills / area / JD'))}" value="${esc(jf.q)}" oninput="jf.q = this.value; renderJobs()">
+<div class="chips pad onerow">${Object.entries(VIEWS()).map(([k, [name, f]]) => `<button class="chip ${jf.view === k ? 'on' : ''}" onclick="jf.view = '${k}'; renderJobs(this)">${name} ${J.filter(f).length}</button>`).join('')}<i class="fdiv"></i><button class="chip ${jf.sort === 'new' ? 'on' : ''}" onclick="jf.sort = 'new'; renderJobs(this)">${L('按发现时间', 'Newest first')}</button><button class="chip ${jf.sort === 'pay' ? 'on' : ''}" onclick="jf.sort = 'pay'; renderJobs(this)">${L('按薪资上限', 'Top salary')}</button><button class="chip ${jf.sort === 'score' ? 'on' : ''}" onclick="jf.sort = 'score'; renderJobs(this)">${L('按匹配度', 'Best match')}</button></div></div>
 <div id=jobs></div>`}`
 
 const jobCard = j => {
   const t = jobTarget(j)
   const mk = S.jobMarks?.[j.id]
-  return `<div class=card id="job-${esc(j.id)}">
-<span class="pay ${j.salary_desc ? "" : "na"}">${esc(j.salary_desc || L('面议', 'Negotiable'))}</span>${j.score != null ? `<span class="sc ${j.score >= 75 ? 'ok' : j.score >= 50 ? 'warn' : ''}">${j.score}</span>` : ''}<b>${j.first_seen?.startsWith(today()) ? `<span class=new>${L('新', 'NEW')}</span> ` : ''}${esc(j.job_name)}</b>
-<small>${esc(join([j.brand_name, j.brand_scale, j.brand_stage, j.brand_industry]))}</small>
-<small>${esc(join([join([j.area, j.business_area], ''), j.experience, j.degree, j.boss_name && join([j.boss_name, j.boss_title], ' ')]))}</small>
-${j.skills ? `<div class=tags>${j.skills.split(',').slice(0, 10).map(s => `<span>${esc(s)}</span>`).join('')}</div>` : ''}
+  const sk = (j.skills || '').split(',').filter(Boolean)
+  // UI 第 2 期 §5-5 四段式：标题行（职位+新+匹配分）/薪资行（薪资+经验学历区域）/标签墙（≤6 + N）/操作行（外链/建目标/标记）
+  return `<div class="card jcard" id="job-${esc(j.id)}">
+<div class="jhead"><b>${j.first_seen?.startsWith(today()) ? `<span class=new>${L('新', 'NEW')}</span> ` : ''}${esc(j.job_name)}</b>${j.score != null ? `<span class="sc ${j.score >= 75 ? 'ok' : j.score >= 50 ? 'warn' : ''}">${j.score}</span>` : ''}</div>
+<div class="jpay"><span class="pay ${j.salary_desc ? "" : "na"}">${esc(j.salary_desc || L('面议', 'Negotiable'))}</span><small>${esc(join([join([j.area, j.business_area], ' · '), j.experience, j.degree]))}</small></div>
+<small>${esc(join([j.brand_name, j.brand_scale, j.brand_stage, j.brand_industry]))}${j.boss_name ? ` · ${esc(join([j.boss_name, j.boss_title], ' '))}` : ''}</small>
+${sk.length ? `<div class="tags">${sk.slice(0, 6).map(s => `<span>${esc(s)}</span>`).join('')}${sk.length > 6 ? `<span class="moren">+${sk.length - 6}</span>` : ''}</div>` : ''}
 ${j.score_reason ? `<small class=why>${j.score}${L(' 分：', ' pts: ')}${esc(j.score_reason)}</small>` : ''}
 ${jdFold(j)}
 <small>${L('首次发现', 'First seen')} ${when(j.first_seen)} · ${L(`出现 ${j.seen_count} 次`, `seen ${j.seen_count}×`)}${j.pushed ? ' · ' + L('已推送', 'pushed') : ''}${j.matched ? '' : ' · ' + L('不符合条件', 'not qualified')}${mk ? ` · ${MARKS()[mk.s]} ${new Date(mk.at).toLocaleDateString()}` : ''}</small>
-<a class=btn href="${esc(safeUrl(j.url))}" target=_blank rel=noopener>${L('去 BOSS 看', 'Open in BOSS')}</a>
-${t ? `<a class=btn href="#/t/${t.id}">${L('已建目标 ›', 'Target role ›')}</a>` : `<a class="btn primary" href="#/new/${encodeURIComponent(j.id)}">${L('建为目标岗位', 'Create target role')}</a>`}
-<div class=chips>${Object.entries(MARKS()).map(([s, name]) => `<button class="chip ${mk?.s === s ? 'on' : ''}" onclick="markJob(${esc(JSON.stringify(j.id))}, '${s}')">${name}</button>`).join('')}</div>
+<div class="jact"><a class="btn primary" href="${esc(safeUrl(j.url))}" target=_blank rel=noopener>${L('去 BOSS 看', 'Open in BOSS')}</a>
+${t ? `<a class=btn href="#/t/${t.id}">${L('已建目标 ›', 'Target role ›')}</a>` : `<a class=btn href="#/new/${encodeURIComponent(j.id)}">${L('建为目标岗位', 'Create target role')}</a>`}
+${Object.entries(MARKS()).map(([s, name]) => `<button class="chip ${mk?.s === s ? 'on' : ''}" onclick="markJob(${esc(JSON.stringify(j.id))}, '${s}')">${name}</button>`).join('')}</div>
 </div>`
 }
 
@@ -1546,8 +1569,8 @@ const noteReviewPage = id => {
   const rest = unmasteredNotes()
   const next = rest.find(x => x.id !== id) || rest[0]
   return `${back('#/notes', L('笔记本', 'Notes'))}<h1>${L('🃏 概念闪卡', '🃏 Concept flashcards')}</h1>
-<div class="card"><b style="font-size:20px">${esc(n.term)}</b><small>${esc(n.src || '')}</small></div>
-<details><summary style="font-size:16px">${L('👆 心里过一遍，点这里看答案', '👆 Recall it mentally, then tap to reveal')}</summary><div class="card md">${md(n.explain || L('（这条笔记没有讲解，点下面生成）', '(no explanation for this note yet — generate below)'))}</div></details>
+<div class="card"><b class="nrterm">${esc(n.term)}</b><small>${esc(n.src || '')}</small></div>
+<details><summary class="nrrev">${L('👆 心里过一遍，点这里看答案', '👆 Recall it mentally, then tap to reveal')}</summary><div class="card md">${md(n.explain || L('（这条笔记没有讲解，点下面生成）', '(no explanation for this note yet — generate below)'))}</div></details>
 <div class=chips><button class="chip" onclick="genNoteExplain('${id}')">${L('生成讲解', 'Generate explanation')}</button>${next && next.id !== id ? `<button class="chip" onclick="location.hash='#/nr/${next.id}'">${L('下一张 →', 'Next →')}</button>` : ''}</div>
 ${assess(`n:${id}`)}
 `
@@ -1759,27 +1782,33 @@ function qsKey(e) { // 搜索框键盘：↑↓ 选择、Enter 直达、Esc 关�
   else if (e.key === 'Escape') { e.preventDefault(); closeSearch() }
 }
 
-// 练习主页：今日任务 + 错题本 + 领域卡
+// 练习主页：数字带 + 语义色条列表 + 进度环领域卡 + 空态（UI 第 2 期 §5-1）
+const ringHTML = (m, t) => { // SVG 进度环：掌握 m/共 t 节，环内 m/t（无课程不出环）
+  if (!t) return ''
+  const p = Math.round(m / t * 100), C = 2 * Math.PI * 15.9
+  return `<svg class="ring" viewBox="0 0 36 36" role="img" aria-label="${p}%"><circle class="rbg" cx="18" cy="18" r="15.9"/><circle class="rfg" cx="18" cy="18" r="15.9" stroke-dasharray="${(p / 100 * C).toFixed(1)} ${C.toFixed(1)}"/><text x="18" y="21" text-anchor="middle">${m}/${t}</text></svg>`
+}
 const practicePage = () => {
   const due = dueItems(), wrong = wrongItems()
   const P = S.practice || {}
+  const jump = id => `document.getElementById('${id}').scrollIntoView({block:'start'})` // 页内跳转（hash 路由下 #id 锚会误导航，故走 scrollIntoView）
   return `<h1>${L('练习', 'Practice')}</h1>
 ${readingHTML()}
-<div class="tiles sm">
-  <div class="card tile"><small>${L('待复习', 'Due')}</small><b class="${due.length ? 'hot' : ''}">${due.length}</b></div>
-  <div class="card tile"><small>${L('错题', 'Mistakes')}</small><b class="${wrong.length ? 'hot' : ''}">${wrong.length}</b></div>
-  <div class="card tile"><small>${L('今日已练', 'Done today')}</small><b>${P.log?.[today()] || 0}</b></div>
-  <div class="card tile"><small>${L('连续', 'Streak')}</small><b>${P.streak || 0}<i>${L('天', 'd')}</i></b></div>
+<div class="statband">
+  <button class="stat" onclick="${jump('rdue')}"><b class="${due.length ? 'hot' : ''}">${due.length}</b><small>${L('待复习', 'Due')}</small></button>
+  <button class="stat" onclick="${jump('rwrong')}"><b class="${wrong.length ? 'hot' : ''}">${wrong.length}</b><small>${L('错题', 'Mistakes')}</small></button>
+  <button class="stat"><b>${P.log?.[today()] || 0}</b><small>${L('今日已练', 'Done today')}</small></button>
+  <button class="stat"><b>${P.streak || 0}<i>${L('天', 'd')}</i></b><small>${L('连续', 'Streak')}</small></button>
 </div>
-<h2>${L('今日待复习', 'Due today')} <small>${L('到期的知识点，不会的排前面', 'Due items, weakest first')}</small></h2>
-${due.slice(0, 12).map(x => `<a class="row more" href="${x.href}"><b>${x.m === 0 ? '❌' : x.m === 1 ? '⚠️' : '✅'} ${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || `<small>${L('今天没有到期的复习，练下面的领域卡或等每日一题', 'Nothing due today — practice a domain card below or wait for the daily question')}</small>`}
-<h2>${L('错题本', 'Mistakes')} <small>${L('面试没答好的和自评「还不会」的', 'Missed in mocks, or self-rated "not yet"')}</small></h2>
-${wrong.slice(0, 12).map(x => `<a class="row more" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || `<small>${L('还没有错题，保持', 'No mistakes — keep it up')}</small>`}
+<h2 id="rdue">${L('今日待复习', 'Due today')} <small>${L('到期的知识点，不会的排前面', 'Due items, weakest first')}</small></h2>
+${due.slice(0, 12).map(x => `<a class="row more bar-${x.m === 0 ? 'bad' : x.m === 1 ? 'warn' : 'ok'}" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('☕', L('今天没有到期的复习', 'Nothing due today'), L('练下面的领域卡，或等每日一题', 'Practice a domain card below, or wait for the daily question'))}
+<h2 id="rwrong">${L('错题本', 'Mistakes')} <small>${L('面试没答好的和自评「还不会」的', 'Missed in mocks, or self-rated "not yet"')}</small></h2>
+${wrong.slice(0, 12).map(x => `<a class="row more bar-bad" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('🛡', L('还没有错题', 'No mistakes'), L('保持', 'Keep it up'))}
 <h2>${L('领域卡', 'Domain cards')} <small>${L(`本周共练 ${weekDone()} 次 · 概念笔记 ${S.notes?.length || 0} 条`, `${weekDone()} reps this week · ${S.notes?.length || 0} notes`)}</small></h2>
 ${(S.domains || []).map(d => { const ol = d.outline || []
   const m = ol.filter((_, i) => S.practice?.items[`ds:${d.id}:${i}`]?.m === 2).length
   const qn = (d.quiz || '').split('\n').filter(Boolean).length
-  return `<a class="row more" href="#/d/${d.id}"><b>${esc(d.name)}</b><small>${ol.length ? L(`课程 ${m}/${ol.length} 节 · `, `Course ${m}/${ol.length} · `) : ''}${L(`${qn} 道建模题`, `${qn} design questions`)}</small></a>` }).join('') || `<small>${L('还没有领域卡，到目标岗位页「从 JD 识别领域」后生成', "No domain cards yet — generate from a target role's JD")}</small>`}
+  return `<a class="row more dcard" href="#/d/${d.id}">${ringHTML(m, ol.length)}<span class="dmain"><b>${esc(d.name)}</b><small>${ol.length ? L(`课程 ${m}/${ol.length} 节 · `, `Course ${m}/${ol.length} · `) : ''}${L(`${qn} 道建模题`, `${qn} design questions`)}</small></span></a>` }).join('') || emptyHTML('🗺', L('还没有领域卡', 'No domain cards yet'), L('到目标岗位页「从 JD 识别领域」后生成', "Generate from a target role's JD"))}
 <a class="btn primary wide" href="#/d/new">${L('＋ 添加领域', '+ Add domain')}</a>`
 }
 
