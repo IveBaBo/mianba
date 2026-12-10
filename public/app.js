@@ -42,9 +42,12 @@ function applyTheme() {
   const t = themeState()
   const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches)
   document.documentElement.style.colorScheme = dark ? 'dark' : 'light'
+  // UI 第 1 期 token 底座：styles.css 双主题靠 .light/.dark 类切换（钉具体类，覆盖媒体兜底）；手动锁定浅/深从此真生效
+  document.documentElement.classList.toggle('dark', dark)
+  document.documentElement.classList.toggle('light', !dark)
   let m = document.querySelector('meta[name="theme-color"]:not([media])')
   if (!m) { m = document.createElement('meta'); m.name = 'theme-color'; document.head.appendChild(m) }
-  m.content = dark ? '#1c1c1e' : '#f5f5f7'
+  m.content = dark ? '#0F1115' : '#F6F7F9' // token 值（--bg）
 }
 function setTheme(t) { localStorage.setItem('mianba.theme', t); applyTheme(); route() }
 applyTheme() // 脚本一加载就应用，避免闪一下系统主题

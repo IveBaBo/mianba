@@ -16,7 +16,7 @@ const PREV = [0, 1, 2].map(n => path.join(DATA, `state.prev${n + 1}.json`)) // P
 const PUBLIC = path.join(__dirname, 'public')
 const XUEXI = process.env.XUEXI_DIR || '/opt/xuexi' // xl 课程库镜像目录，不存在时该路径返回 404
 const CODEMAP = process.env.CODEMAP_DIR || path.join(DATA, 'codemap') // 代码档案 digest 目录（Phase 0 产物），本地开发无此目录时 /api/codemap 一律 404
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
 fs.mkdirSync(DATA, { recursive: true })
 

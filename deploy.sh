@@ -45,7 +45,7 @@ if [[ -n $key ]]; then
 fi
 
 # 闸二：部署后核对。jobwatch/ 本来就不随本脚本同步，核对 rsync 覆盖面内的关键文件
-verify=(server.js deploy.sh public/index.html public/app.js public/manifest.json ops/backup.sh ops/watchdog.sh ops/daily.js ops/gitnudge.js ops/install.sh ops/install-mac.sh)
+verify=(server.js deploy.sh public/index.html public/styles.css public/app.js public/manifest.json ops/backup.sh ops/watchdog.sh ops/daily.js ops/gitnudge.js ops/install.sh ops/install-mac.sh)
 if (( dry )); then
   print "DRY 部署后 sha256 核对 ${#verify} 个关键文件：${verify}"
 else
