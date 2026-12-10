@@ -30,9 +30,9 @@ fi
 commit=$(git -C $dir rev-parse HEAD)
 
 if (( dry )); then
-  print "DRY rsync -a --delete（排除 .git/data//.DS_Store/.tokenize/.deploy.local/jobwatch）$dir/ → $host:/opt/mianba/"
+  print "DRY rsync -a --delete（排除 .git/data//.DS_Store/.tokenize/.deploy.local/jobwatch/tools）$dir/ → $host:/opt/mianba/"
 else
-  rsync -a --delete --exclude .git --exclude data/ --exclude .DS_Store --exclude .tokenize/ --exclude .deploy.local --exclude jobwatch/ $dir/ $host:/opt/mianba/
+  rsync -a --delete --exclude .git --exclude data/ --exclude .DS_Store --exclude .tokenize/ --exclude .deploy.local --exclude jobwatch/ --exclude tools/ $dir/ $host:/opt/mianba/
 fi
 
 if [[ -n $key ]]; then

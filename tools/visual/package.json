@@ -1,0 +1,19 @@
+{
+  "name": "mianba-visual",
+  "version": "0.1.0",
+  "private": true,
+  "description": "面霸 UI 视觉回归（第 0 期地基）：Playwright 截图基线 + pixelmatch 对照。devDep 只住本目录，不进 public/ 不进部署产物（deploy.sh 已排除 tools/）。注意：本机默认 node 是 16，脚本用 nvm 的 v22 绝对路径；playwright 钉 1.55 是因为 1.56+ 不再给 mac13-arm64 出浏览器包。",
+  "scripts": {
+    "snap": "/Users/barry/.nvm/versions/node/v22.23.3/bin/node snap.js",
+    "diff": "/Users/barry/.nvm/versions/node/v22.23.3/bin/node diff.js",
+    "baseline": "/Users/barry/.nvm/versions/node/v22.23.3/bin/node snap.js --baseline"
+  },
+  "devDependencies": {
+    "pixelmatch": "^5.3.0",
+    "playwright": "^1.55.0",
+    "pngjs": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
