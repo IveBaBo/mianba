@@ -1075,7 +1075,7 @@ ${sec ? `${heads.length > 1 ? `<button class="tocbtn" aria-expanded="false" oncl
 }
 
 const projectsPage = () => `${back('#/')}<h1>${L('项目档案', 'Project profiles')}</h1>
-${S.projects?.map(p => `<a class="row more" href="#/p/${p.id}"><b>${esc(p.name)}</b><small>${esc((p.facts || '').slice(0, 60))}…</small></a>`).join('') || `<small>${L('还没有项目档案。建议每个主力项目一张卡：背景、架构、你的职责、关键决策、量化数字、踩坑', 'No project profiles yet. One card per core project: context, architecture, your role, key decisions, metrics, pitfalls')}</small>`}
+${S.projects?.map(p => `<a class="row more" href="#/p/${p.id}"><b>${esc(p.name)}</b><small>${esc((p.facts || '').slice(0, 60))}…</small></a>`).join('') || emptyHTML('📦', L('还没有项目档案', 'No project profiles yet'), L('每个主力项目一张卡：背景、架构、我的职责、关键决策、量化数字、踩坑', 'One card per core project: context, architecture, your role, key decisions, metrics, pitfalls'), `#/p/new|${L('＋ 新增项目', '+ Add project')}`)}
 <a class="btn primary" href="#/p/new">${L('＋ 添加项目', '+ Add project')}</a>`
 
 const projectPage = id => {
@@ -1590,7 +1590,7 @@ const notesPage = () => {
   const ns = S.notes || []
   const nm = S.practice?.items ? Object.keys(S.practice.items).filter(k => k.startsWith('n:') && S.practice.items[k].m === 2).length : 0
   return `<h1>${L('笔记本', 'Notes')} <small>${L(`${ns.length} 条 · 已掌握 ${nm}`, `${ns.length} notes · ${nm} mastered`)}</small></h1>
-${ns.length ? `<a class="btn primary wide" href="#/nr/${unmasteredNotes()[0]?.id || ns[0].id}">${L(`🃏 开始复习（剩 ${unmasteredNotes().length} 条）`, `🃏 Start review (${unmasteredNotes().length} left)`)}</a>` : `<small>${L('阅读课程或 AI 回答时，选中文字即可「讲解」或「记笔记」', 'While reading a course or AI answer, select text to "Explain" or "Save note"')}</small>`}
+${ns.length ? `<a class="btn primary wide" href="#/nr/${unmasteredNotes()[0]?.id || ns[0].id}">${L(`🃏 开始复习（剩 ${unmasteredNotes().length} 条）`, `🃏 Start review (${unmasteredNotes().length} left)`)}</a>` : emptyHTML('📒', L('笔记本还是空的', 'Your notebook is empty'), L('阅读课程或 AI 回答时，选中文字即可「讲解」或「记笔记」', 'While reading a course or AI answer, select text to "Explain" or "Save note"'), `#/practice|${L('去读一节课程', 'Go read a course')}`)}
 ${[...ns].reverse().map(n => `<div class="card">
 <b>${esc(n.term)}</b> <small style="display:inline">${esc(n.src || '')}</small>
 ${n.note ? `<div class=md>${md(n.note)}</div>` : ''}
@@ -1851,7 +1851,7 @@ ${readingHTML()}
   <button class="stat"><b>${P.streak || 0}<i>${L('天', 'd')}</i></b><small>${L('连续', 'Streak')}</small></button>
 </div>
 <h2 id="rdue">${L('今日待复习', 'Due today')} <small>${L('到期的知识点，不会的排前面', 'Due items, weakest first')}</small></h2>
-${due.slice(0, 12).map(x => `<a class="row more bar-${x.m === 0 ? 'bad' : x.m === 1 ? 'warn' : 'ok'}" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('☕', L('今天没有到期的复习', 'Nothing due today'), L('练下面的领域卡，或等每日一题', 'Practice a domain card below, or wait for the daily question'))}
+${due.slice(0, 12).map(x => `<a class="row more bar-${x.m === 0 ? 'bad' : x.m === 1 ? 'warn' : 'ok'}" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('☕', L('今天没有到期的复习', 'Nothing due today'), L('练下面的领域卡，或等每日一题', 'Practice a domain card below or wait for the daily question'), `#/domains|${L('去领域卡开始练习', 'Go practice a domain')}`)}
 <h2 id="rwrong">${L('错题本', 'Mistakes')} <small>${L('面试没答好的和自评「还不会」的', 'Missed in mocks, or self-rated "not yet"')}</small></h2>
 ${wrong.slice(0, 12).map(x => `<a class="row more bar-bad" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('🛡', L('还没有错题', 'No mistakes'), L('面试没答好的和自评「还不会」的都会收进来', 'Missed-in-mock and self-rated "not yet" items collect here'))}
 <h2 id="sdom">${L('领域卡', 'Domain cards')} <small>${L(`本周共练 ${weekDone()} 次 · 概念笔记 ${S.notes?.length || 0} 条`, `${weekDone()} reps this week · ${S.notes?.length || 0} notes`)}</small></h2>
