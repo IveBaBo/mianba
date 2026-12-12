@@ -1348,6 +1348,15 @@ const sessionPage = (t, sid) => {
 <h2>${L('面试记录', 'Interview transcript')}</h2>${s.messages.map((m, i) => `<div class="msg ${m.role === 'assistant' ? 'assistant md' : m.role}">${m.role === 'assistant' ? md(m.content) + (noTransEN(m) ? '' : transHTML(m, `trSessionMsg(this, '${t.id}', '${s.id}', ${i})`)) : esc(m.content)}</div>`).join('')}`
 }
 
+function fadeApp() { // 一次性淡入：摘类→强制 reflow 重触发→挂类，animationend 自清；reduced-motion 由全局 .01ms 豁免自动跳过
+  const el = $('#app')
+  if (!el || typeof el.classList?.add !== 'function') return
+  el.classList.remove('fadein')
+  void el.offsetWidth // reflow：连续两次 route（同页重画）也能重新播放
+  el.classList.add('fadein')
+  el.addEventListener('animationend', () => el.classList.remove('fadein'), { once: true })
+}
+
 function route() {
   if (!ready) return
   // 同页重画保滚动（2026-12-07-01）：recordPractice 自评/addStage/切语言等直调 route() 时 hash 没变——
@@ -1388,6 +1397,7 @@ function route() {
     : page === 's' ? sessionPage(t, sub)
     : page === 'g' ? gapPage(t, +sub)
     : home()
+  fadeApp() // 路由切换淡入（第 4 期 §4 动效正主）：换 innerHTML 后触发 120ms opacity，零位移
   if (page === 'i' && t) startInterview(t)
   if (page === 'g' && t?.gaps[+sub] && !t.gaps[+sub].study && !busyM.has(`gap:${t.id}:${+sub}`)) genStudy() // 同条已在生成就静默跳过（自动路径不弹提示）
   if (page === 'jobs') renderJobs()

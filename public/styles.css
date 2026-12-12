@@ -535,3 +535,7 @@ body.sheetopen #busybar > * { visibility: hidden; }
 
 /* ---- 29. 留观清：旧 .msg 圆角 14 收 r 档（本期范围页 gap/session/interview；.msg2 随 2 期 drill 冻结待 4 期） ---- */
 .msg { border-radius: var(--r-lg); }
+
+/* ---- 30. 路由切换淡入（方案 §4 动效正主、I9 闪变病灶；--dur-1 启用）——只做 opacity 零位移 ---- */
+#app.fadein { animation: appfade var(--dur-1) var(--ease-out); }
+@keyframes appfade { from { opacity: 0; } to { opacity: 1; } }
