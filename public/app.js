@@ -234,7 +234,7 @@ function noteTerm(term, explain, src) {
 let S = { resume: '', targets: [] }
 let ready = false // state 没加载完不渲染，避免空状态闪现（这个窗口期保存会把数据清空）
 let J = null // 岗位雷达：null 加载中，false 服务器没接巡检数据
-const jf = { view: 'todo', sort: 'new', q: '' }
+const jf = { view: 'todo', sort: 'new', q: '', sel: null }
 
 async function api(url, body, method = body ? 'POST' : 'GET', timeout = 30_000) {
   // P2-3'：没有超时的 fetch 会把 busy 永久挂死（断网/挂起时按钮再也点不动）。默认 30s，
@@ -1213,7 +1213,7 @@ const jobsPage = () => `${back('#/')}<h1>${L('岗位雷达', 'Job radar')} <butt
 ${J === null ? loading() : J === false ? emptyHTML('📡', L('服务器没接巡检数据', 'Server has no job data'), L('JOBS_DB 未配置——配好后刷新即可', 'JOBS_DB not configured — refresh once it is')) : `
 <div class="jobfilters"><input id=jq type=search placeholder="${esc(L('搜公司 / 职位 / 技能 / 区域 / 职位描述', 'Search company / title / skills / area / JD'))}" value="${esc(jf.q)}" oninput="jf.q = this.value; renderJobs()">
 <div class="chips pad onerow">${Object.entries(VIEWS()).map(([k, [name, f]]) => `<button class="chip ${jf.view === k ? 'on' : ''}" onclick="jf.view = '${k}'; renderJobs(this)">${name} ${J.filter(f).length}</button>`).join('')}<i class="fdiv"></i><button class="chip ${jf.sort === 'new' ? 'on' : ''}" onclick="jf.sort = 'new'; renderJobs(this)">${L('按发现时间', 'Newest first')}</button><button class="chip ${jf.sort === 'pay' ? 'on' : ''}" onclick="jf.sort = 'pay'; renderJobs(this)">${L('按薪资上限', 'Top salary')}</button><button class="chip ${jf.sort === 'score' ? 'on' : ''}" onclick="jf.sort = 'score'; renderJobs(this)">${L('按匹配度', 'Best match')}</button></div></div>
-<div id=jobs></div>`}`
+<div class="jcols"><div id=jobs></div><div id=jobpreview></div></div>`}`
 
 const jobCard = j => {
   const t = jobTarget(j)
@@ -1258,6 +1258,9 @@ async function loadJobDetail(d, id) {
 }
 
 // 只重画列表，搜索框不丢焦点；传入按钮时顺便重画按钮状态
+const isDesk = () => typeof matchMedia === 'function' && matchMedia('(min-width: 900px)').matches // 桌面双栏判据（第 4 期）
+function selectJob(id) { jf.sel = id; renderJobs() } // 桌面点左侧行→右侧预览（移动端不渲染行，不触发）
+const jobRow = (j, on) => `<button class="jrow${on ? ' on' : ''}" onclick="selectJob(${esc(JSON.stringify(j.id))})"><b>${j.first_seen?.startsWith(today()) ? `<span class=new>${L('新', 'NEW')}</span> ` : ''}${esc(j.job_name)}</b><small>${esc(join([j.brand_name, j.salary_desc || L('面议', 'Negotiable')]))}</small>${j.score != null ? `<span class="sc ${j.score >= 75 ? 'ok' : j.score >= 50 ? 'warn' : ''}">${j.score}</span>` : ''}</button>`
 function renderJobs(btn) {
   if (btn) return route()
   if (!$('#jobs') || !J) return
@@ -1266,6 +1269,14 @@ function renderJobs(btn) {
     (!q || join([j.job_name, j.brand_name, j.skills, j.area, j.business_area, j.brand_industry, j.jd], ' ').toLowerCase().includes(q)))
   if (jf.sort === 'pay') list.sort((a, b) => (b.salary_max_k ?? -1) - (a.salary_max_k ?? -1)) // 稳定排序，同薪资仍按发现时间
   if (jf.sort === 'score') list.sort((a, b) => (b.score ?? -1) - (a.score ?? -1)) // 没分数的排最后
+  if (isDesk()) { // 桌面：左列表（紧凑行）+ 右详情预览（第 4 期 §4）
+    const sel = list.find(j => j.id === jf.sel) || list[0]
+    jf.sel = sel?.id || null
+    $('#jobs').innerHTML = `<small>${L(`${list.length} 个`, `${list.length} jobs`)}</small>` + (list.map(j => jobRow(j, j.id === jf.sel)).join('') || `<p><small>${L('没有匹配的岗位', 'No matching jobs')}</small></p>`)
+    const pv = $('#jobpreview')
+    if (pv) pv.innerHTML = sel ? jobCard(sel) : `<p><small>${L('没有匹配的岗位', 'No matching jobs')}</small></p>`
+    return
+  }
   $('#jobs').innerHTML = `<small>${L(`${list.length} 个`, `${list.length} jobs`)}</small>` + (list.map(jobCard).join('') || `<p><small>${L('没有匹配的岗位', 'No matching jobs')}</small></p>`)
 }
 
@@ -1281,9 +1292,12 @@ const targetPage = t => {
   const done = rows.filter(x => x.g.strength === 'strong')
   const p = t.gaps.length ? Math.round(c.studied / t.gaps.length * 100) : 0
   const anchor = (id, name) => `<button class="chip" onclick="document.getElementById('${id}').scrollIntoView({block:'start'})">${name}</button>`
+  const tml = (t.stages || []).slice().reverse().map((e, k) => `<div class="tmli${k === 0 ? ' cur' : ''}"><span class="tmdot"></span><b>${STAGES()[e.s] || esc(e.s)}</b><small>${new Date(e.at).toLocaleDateString()}</small></div>`).join('')
   return `${back('#/', L('面霸', 'Home'))}<h1>${esc(t.company)}<small class=sub>${esc(t.role)}</small></h1>
+<div class="tcols"><div class="tleft"><!-- 桌面双栏左概要（第 4 期）；移动端块级堆叠与旧序一致 -->
 <div class="tsum"><div class="meta">${pills(c)}<span>${L(`已准备 ${c.studied}/${t.gaps.length}`, `Prepared ${c.studied}/${t.gaps.length}`)}</span></div><span class="pbar"><i style="width:${p}%"></i></span><a class="btn primary" href="#/i/${t.id}">${L('🎤 开始模拟面试', '🎤 Start mock interview')}</a></div>
 <div class="tanchors">${anchor('sprog', L('进度', 'Status'))}${anchor('sprep', L('准备', 'Prep'))}${anchor('sdom', L('领域', 'Domains'))}${anchor('sres', L('简历', 'Resume'))}${anchor('sintel', L('情报', 'Intel'))}${anchor('slog', L('记录', 'Sessions'))}</div>
+${tml ? `<div class="tml">${tml}</div>` : ''}</div><div class="tright"><!-- 桌面双栏右内容 -->
 <h2 id="sprog">${L('投递进度', 'Application status')} ${stageNow(t) ? `<small>${L('当前', 'Now')}: ${stageNow(t)}</small>` : ''}</h2>
 ${t.stages?.length ? `<div class="tl">${[...t.stages.map((e, i) => { const cur = i === t.stages.length - 1 // 时间线按新到旧展示（数组反转，非字符串反转）
   return `<div class="tln${cur ? ' cur' : ''}"><span class="tlb"></span><div class="tlc"><b>${STAGES()[e.s] || esc(e.s)}</b> <small>${new Date(e.at).toLocaleDateString()}</small><button class="link danger" onclick="delStage('${t.id}', ${i})">${L('删除', 'Delete')}</button>${e.note ? `<div>${esc(e.note)}</div>` : ''}</div></div>` })].reverse().join('')}</div>` : `<small>${L('还没记录。先选日期（可选，默认今天）、填备注（可选），再点下面的阶段按钮', 'No entries yet. Pick a date (optional, defaults to today), add a note (optional), then tap a stage button below')}</small>`}
@@ -1307,7 +1321,7 @@ ${t.intel ? `<div class="card md">${md(t.intel)}</div>` : ''}
 <button onclick="addIntel('${t.id}')">${L('AI 提炼', 'AI digest')}</button>
 <h2 id="slog">${L('练习记录', 'Mock sessions')}</h2>
 ${[...t.sessions].reverse().map(s => `<a class="row more" href="#/s/${t.id}/${s.id}">${new Date(s.date).toLocaleString()}<span class=stars>${'★'.repeat(s.rating)}</span></a>`).join('') || emptyHTML('🎙', L('暂无练习记录', 'No mock sessions yet'), L('点上面「开始模拟面试」', 'Tap "Start mock interview" above'))}
-<div class=footer><button class=danger onclick="delTarget('${t.id}')">${L('删除这个岗位', 'Delete this target role')}</button></div>`
+<div class=footer><button class=danger onclick="delTarget('${t.id}')">${L('删除这个岗位', 'Delete this target role')}</button></div></div></div>`
 }
 
 const ASKS = () => [L('给我一个参考回答', 'Give me a reference answer'), L('面试官接下来还会怎么追问？', 'How will the interviewer follow up next?'), L('我先答一遍，你来点评', "I'll answer first — critique me")]
@@ -1346,6 +1360,53 @@ const sessionPage = (t, sid) => {
   if (!s) return targetPage(t)
   return `${back('#/t/' + t.id)}<h1>${L('复盘', 'Debrief')} · ${new Date(s.date).toLocaleString()}</h1>${reviewHTML(s.review)}
 <h2>${L('面试记录', 'Interview transcript')}</h2>${s.messages.map((m, i) => `<div class="msg ${m.role === 'assistant' ? 'assistant md' : m.role}">${m.role === 'assistant' ? md(m.content) + (noTransEN(m) ? '' : transHTML(m, `trSessionMsg(this, '${t.id}', '${s.id}', ${i})`)) : esc(m.content)}</div>`).join('')}`
+}
+
+// ---------- 手势（第 4 期 §4）：内容容器上的触摸滑动，单指、贴边 20px 让给浏览器返回 ----------
+// 与既有拖动零冲突：监听只挂在内容容器（#seccard/#nrswipe），sheet/busybar 是 body 下浮层兄弟，pointerdown 不经过这里
+function bindSwipe(el, opts) {
+  if (!el || el.__swipe) return
+  el.__swipe = true
+  let id = null, sx = 0, sy = 0, t0 = 0
+  el.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return // 只认触摸（鼠标不切）
+    if (id !== null) return // 单指：已有在追踪
+    if (e.clientX < 20 || e.clientX > (innerWidth || 0) - 20) return // 屏幕边缘 20px：留给浏览器返回手势
+    id = e.pointerId; sx = e.clientX; sy = e.clientY; t0 = Date.now()
+  })
+  const end = e => {
+    if (e.pointerId !== id) return
+    id = null
+    if (Date.now() - t0 > 1200) return // 慢拖不算滑
+    const dx = e.clientX - sx, dy = e.clientY - sy
+    if (Math.abs(dx) >= 60 && Math.abs(dy) < Math.abs(dx)) { if (dx < 0) opts.left && opts.left(); else opts.right && opts.right(); return }
+    if (Math.abs(dy) >= 60 && Math.abs(dx) < Math.abs(dy) && dy < 0) opts.up && opts.up() // 上滑
+  }
+  el.addEventListener('pointerup', end)
+  el.addEventListener('pointercancel', () => { id = null })
+}
+// 每次 route 重画后按当前页挂手势（元素是新的，绑定随之重建；已绑定过的同元素用 __swipe 防重复）
+function bindPageGestures() {
+  const m = (location.hash || '').match(/^#\/ds\/([^/]+)\/(\d+)/)
+  if (m) {
+    const i = +m[2], M = domOf(m[1])?.outline?.length || 0
+    bindSwipe($('#seccard'), {
+      left: () => { if (i < M - 1) location.hash = `#/ds/${m[1]}/${i + 1}` }, // 左滑=下一节（末节不响应）
+      right: () => { if (i > 0) location.hash = `#/ds/${m[1]}/${i - 1}` },     // 右滑=上一节（首节不响应）
+    })
+    return
+  }
+  const n = (location.hash || '').match(/^#\/nr\/([^/]+)/)
+  if (n) {
+    const id = n[1]
+    bindSwipe($('#nrswipe'), {
+      left: () => { // 左滑=下一张（同「下一张 →」按钮逻辑）
+        const rest = unmasteredNotes(), nx = rest.find(x => x.id !== id) || rest[0]
+        if (nx && nx.id !== id) location.hash = '#/nr/' + nx.id
+      },
+      up: () => recordPractice(`n:${id}`, 0), // 上滑=标「不会」（同自评按钮动作）
+    })
+  }
 }
 
 function fadeApp() { // 一次性淡入：摘类→强制 reflow 重触发→挂类，animationend 自清；reduced-motion 由全局 .01ms 豁免自动跳过
@@ -1397,6 +1458,7 @@ function route() {
     : page === 's' ? sessionPage(t, sub)
     : page === 'g' ? gapPage(t, +sub)
     : home()
+  bindPageGestures() // 手势：ds 横滑切节 / nr 左滑下一张·上滑不会（第 4 期）
   fadeApp() // 路由切换淡入（第 4 期 §4 动效正主）：换 innerHTML 后触发 120ms opacity，零位移
   if (page === 'i' && t) startInterview(t)
   if (page === 'g' && t?.gaps[+sub] && !t.gaps[+sub].study && !busyM.has(`gap:${t.id}:${+sub}`)) genStudy() // 同条已在生成就静默跳过（自动路径不弹提示）
@@ -1616,10 +1678,12 @@ const noteReviewPage = id => {
   const rest = unmasteredNotes()
   const next = rest.find(x => x.id !== id) || rest[0]
   return `${back('#/notes', L('笔记本', 'Notes'))}<h1>${L('🃏 概念闪卡', '🃏 Concept flashcards')}</h1>
+<div id="nrswipe"><!-- 手势容器（第 4 期）：左滑下一张、上滑标不会；包裹视觉不动（普通 div，零样式） -->
 <div class="card"><b class="nrterm">${esc(n.term)}</b><small>${esc(n.src || '')}</small></div>
 <details><summary class="nrrev">${L('👆 心里过一遍，点这里看答案', '👆 Recall it mentally, then tap to reveal')}</summary><div class="card md">${md(n.explain || L('（这条笔记没有讲解，点下面生成）', '(no explanation for this note yet — generate below)'))}</div></details>
 <div class=chips><button class="chip" onclick="genNoteExplain('${id}')">${L('生成讲解', 'Generate explanation')}</button>${next && next.id !== id ? `<button class="chip" onclick="location.hash='#/nr/${next.id}'">${L('下一张 →', 'Next →')}</button>` : ''}</div>
 ${assess(`n:${id}`)}
+</div>
 `
 }
 
@@ -2206,7 +2270,7 @@ addEventListener('hashchange', route)
 // busybar 拖动（2026-12-01-06）：载入持久位置并按当前视口钳回；视口再变（旋转/分屏）也钳
 loadBusyPos()
 bindBusyDrag()
-addEventListener('resize', () => { if (busyPos) setBusyPos(busyPos.l, busyPos.t) })
+addEventListener('resize', () => { if (busyPos) setBusyPos(busyPos.l, busyPos.t); if ($('#jobs') && J) renderJobs() }) // 跨 900px 断点切双栏（第 4 期）
 // 切回前台时拉一次最新状态，避免另一台设备改过的数据被这边旧数据覆盖。
 // 只有首页重新渲染：其他页可能正填着表单（切出去复制 JD 再回来）
 const onHome = () => !location.hash || location.hash === '#/'

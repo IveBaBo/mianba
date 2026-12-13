@@ -539,3 +539,65 @@ body.sheetopen #busybar > * { visibility: hidden; }
 /* ---- 30. 路由切换淡入（方案 §4 动效正主、I9 闪变病灶；--dur-1 启用）——只做 opacity 零位移 ---- */
 #app.fadein { animation: appfade var(--dur-1) var(--ease-out); }
 @keyframes appfade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ============================================================================
+   UI 第 4 期（2026-12-13-01）：手势（内容容器 touch-action）、桌面双栏（≥900px）、
+   hover、正文列宽上限、.msg2 圆角收编。移动端（<900px）全部无样式/隐藏占位=零像素。
+   ========================================================================== */
+
+/* ---- 31. 手势容器：纵向滚动照常，横向由手势层判定（不让浏览器抢） ---- */
+#seccard, #nrswipe { touch-action: pan-y; }
+
+/* ---- 32. 留观收编：.msg2 圆角 14→r-lg（d/drill 及 gap 页，声明范围） ---- */
+#chat .msg2 { border-radius: var(--r-lg); }
+
+/* ---- 33. 桌面双栏：目标页（左概要 / 右内容） ---- */
+.tcols { display: block; }
+.tleft, .tright { display: block; }
+.tml { display: none; } /* 时间线缩略：仅桌面左栏显示 */
+
+/* ---- 34. 桌面双栏：岗位雷达（左列表 / 右预览） ---- */
+.jcols { display: block; }
+#jobpreview { display: none; }
+
+/* ---- 35. hover 态（桌面指针才启用；截图静置不受影响） ---- */
+@media (hover: hover) and (pointer: fine) {
+  a.row:hover, .card:hover { border-color: var(--line-strong); }
+  a.row:hover { background: var(--surface-2); }
+  button:hover, .btn:hover { background: var(--surface-2); border-color: var(--line-strong); }
+  .primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000); border-color: transparent; }
+  .chip:hover { background: var(--surface-2); }
+  .chip.on:hover { background: var(--accent); }
+  .jrow:hover { background: var(--surface-2); }
+  .qsrow:hover { background: var(--surface-2); }
+}
+
+/* ---- 36. 桌面 ≥900px：双栏 + 正文列宽 ---- */
+@media (min-width: 900px) {
+  /* 目标页：左 300 概要（吸顶）右内容 */
+  .tcols { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+  .tleft { position: sticky; top: calc(var(--sp-5) + env(safe-area-inset-top)); }
+  .tanchors { margin: 0; padding-inline: 0; border-bottom: 0; } /* 左栏内不再整幅吸顶（右栏滚动时左栏已 sticky） */
+  .tml { display: block; margin-top: var(--sp-2); }
+  .tmli { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-1) 0 var(--sp-1) var(--sp-4); position: relative; font-size: var(--fs-footnote); }
+  .tmli .tmdot { position: absolute; left: 2px; top: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
+  .tmli.cur .tmdot { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .tmli b { font-weight: 500; color: var(--text-2); }
+  .tmli.cur b { color: var(--text-1); font-weight: 600; }
+  .tmli small { color: var(--text-3); }
+  /* 岗位雷达：左 340 列表右预览 */
+  .jcols { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
+  #jobpreview { display: block; position: sticky; top: calc(var(--sp-4) + env(safe-area-inset-top)); }
+  #jobpreview:empty::before { content: ""; }
+  .jrow { display: block; width: 100%; text-align: left; padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: inherit; cursor: pointer; min-height: 56px; }
+  .jrow.on { border-color: var(--accent); background: var(--accent-soft); }
+  .jrow b { display: block; font-size: var(--fs-subhead); }
+  .jrow small { display: block; font-size: var(--fs-micro); color: var(--text-3); }
+  .jrow .sc { float: right; margin-left: var(--sp-2); }
+  /* 预览里的卡片不再叠边线（预览容器已包围） */
+  #jobpreview .jcard { margin: 0; }
+  /* 正文列宽上限（长文；课程卡与题板） */
+  #seccard { max-width: 720px; margin-inline: auto; }
+  .qboard { max-width: 720px; margin-inline: auto; }
+  .dsdock { max-width: 720px; }
+}
