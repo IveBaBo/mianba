@@ -940,7 +940,24 @@ function renderLines(lines) {
       out.push(`<div class=tbl><table>${rows.map((r, k) => `<tr>${r.map(c => k ? `<td>${inline(c.trim())}</td>` : `<th>${inline(c.trim())}</th>`).join('')}</tr>`).join('')}</table></div>`)
     } else if ((m = l.match(/^(#{1,6})\s+(.*)/))) out.push(`<div class="mh ${m[1].length <= 2 ? 'h2' : 'h3'}">${inline(m[2])}</div>`) // #/## 一级、### 及以下二级
     else if (/^\s*([-*_])\1{2,}\s*$/.test(l)) out.push('<hr>')
-    else if ((m = l.match(/^&gt;\s?(.*)/))) out.push(`<blockquote>${inline(m[1])}</blockquote>`)
+    else if ((m = l.match(/^&gt;\s?(.*)/))) {
+      // A3 引文合并：连续 > 行（含 > 空行=引文内空行）并成一个 blockquote，被非引文行隔开才另起块；
+      // 单行/全空引文输出与旧管线逐字一致（md-stub 桩测钉死）。段内多行以 <br> 相连、引文内空行分段（连续空行收敛为一次）。
+      // 尾行 —— 开头 → 包 <span class=qsrc>（「——《书名》·章节」出处弱化样式，双主题 AA 见 styles.css §10 注）
+      const q = [m[1]]
+      while (i + 1 < lines.length && (m = lines[i + 1].match(/^&gt;\s?(.*)/))) { q.push(m[1]); i++ }
+      const paras = [], buf = []
+      for (const t of q) { if (t.trim()) buf.push(t); else if (buf.length) paras.push(buf.splice(0)) }
+      if (buf.length) paras.push(buf)
+      let body = q[0] ?? '' // 全空引文行（单个 > / > 加空格）保持旧形态原样输出
+      if (paras.length) {
+        const rendered = paras.map(p => p.map(inline))
+        const tail = paras[paras.length - 1]
+        if (/^——/.test(tail[tail.length - 1])) { const lp = rendered[rendered.length - 1]; lp[lp.length - 1] = `<span class=qsrc>${lp[lp.length - 1]}</span>` }
+        body = rendered.map(p => p.join('<br>')).join('<br><br>')
+      }
+      out.push(`<blockquote>${body}</blockquote>`)
+    }
     else out.push(l.trim() ? `<div>${inline(l)}</div>` : '<div class=gap></div>')
   }
   return out.join('')

@@ -251,6 +251,8 @@ pre { white-space: pre-wrap; font: inherit; margin: 6px 0; }
 details.deepblk { margin: 6px 0; padding: var(--sp-1) var(--sp-3); border-radius: var(--r-sm); background: var(--card); font-size: var(--fs-subhead); } /* 深度讲解折叠块：挂 rec.deep，sheet chips 行与历史页两处共用 */
 details.deepblk summary { cursor: pointer; color: var(--accent); }
 .md blockquote { margin: 6px 0; padding: 2px var(--sp-3); border-left: 3px solid var(--accent); color: var(--text-2); }
+.md blockquote .qsrc { display: block; margin-top: 2px; text-align: right; font-size: var(--fs-subhead); color: #64686F; } /* 第 6 期 A3 出处行「——《书名》·章节」：字号降一档+右对齐+弱化色。色阶=text-3 向 text-2 靠半档：text-3(#6D7178) 在 assistant 气泡实底(#E9EAEC) 仅 4.07:1 不达 AA，本档四面（页底/卡片/浮层/气泡）4.65–5.60:1 全过 */
+:root.dark .md blockquote .qsrc { color: #868B96; } /* 同口径：暗面 text-3(#7A7F8A) 在卡片/浮层/气泡 4.34/3.97/3.97:1 不达，本档四面 4.67–5.53:1 全过 */
 .md hr { border: 0; border-top: 1px solid var(--line); margin: var(--sp-3) 0; }
 .md code { font-family: var(--font-mono); font-size: var(--fs-subhead); background: var(--card); padding: 1px var(--sp-1); border-radius: var(--r-sm); }
 .md pre.code { font-family: var(--font-mono); font-size: var(--fs-footnote); line-height: 1.45; background: var(--surface-2); border: 1px solid var(--line); padding: var(--sp-2); border-radius: var(--r-sm); overflow-x: auto; white-space: pre; } /* 浅色代码块糊修复：暗色罩→沉井面+发丝边 */
