@@ -987,8 +987,8 @@ const home = () => {
 <div class="statband">
   <a class="stat" href="#/jobs"><b>${J === false ? '—' : (todo ?? '…')}</b><small>${L('待看岗位', 'To review')}</small></a>
   <a class="stat" href="#/jobs"><b>${fresh || '0'}</b><small>${L('今日新', 'New today')}</small></a>
-  <a class="stat" href="#/"><b>${studied}<i>/${gapsN}</i></b><small>${L('已准备', 'Prepared')}</small></a>
-  <a class="stat" href="#/"><b class="${iv ? 'hot' : ''}">${iv || L('无', '0')}</b><small>${L('今明面试', 'Interviews')}</small></a>
+  <div class="stat"><b>${studied}<i>/${gapsN}</i></b><small>${L('已准备', 'Prepared')}</small></div>
+  <div class="stat"><b class="${iv ? 'hot' : ''}">${iv || L('无', '0')}</b><small>${L('今明面试', 'Interviews')}</small></div>
   <a class="stat" href="#/practice"><b class="${dueItems().length ? 'hot' : ''}">${dueItems().length}</b><small>${L('待复习', 'Due')}</small></a>
 </div>
 <h2>${L('目标岗位', 'Target roles')}</h2>
@@ -1404,7 +1404,7 @@ function bindPageGestures() {
         const rest = unmasteredNotes(), nx = rest.find(x => x.id !== id) || rest[0]
         if (nx && nx.id !== id) location.hash = '#/nr/' + nx.id
       },
-      up: () => recordPractice(`n:${id}`, 0), // 上滑=标「不会」（同自评按钮动作）
+      up: () => { recordPractice(`n:${id}`, 0); toast(L('已标记「还不会」，明天再复习', 'Marked "not yet" — review again tomorrow')) }, // 上滑=标「不会」（同自评按钮动作）；第 6 期 A4：静默改 toast 一行反馈
     })
   }
 }
@@ -1413,7 +1413,7 @@ function fadeApp() { // 一次性淡入：摘类→强制 reflow 重触发→挂
   const el = $('#app')
   if (!el || typeof el.classList?.add !== 'function') return
   el.classList.remove('fadein')
-  void el.offsetWidth // reflow：连续两次 route（同页重画）也能重新播放
+  void el.offsetWidth // reflow：连续两次跨页 route 也能重新播放（同页重画不进这里，第 6 期 A2）
   el.classList.add('fadein')
   el.addEventListener('animationend', () => el.classList.remove('fadein'), { once: true })
 }
@@ -1459,7 +1459,7 @@ function route() {
     : page === 'g' ? gapPage(t, +sub)
     : home()
   bindPageGestures() // 手势：ds 横滑切节 / nr 左滑下一张·上滑不会（第 4 期）
-  fadeApp() // 路由切换淡入（第 4 期 §4 动效正主）：换 innerHTML 后触发 120ms opacity，零位移
+  if (!samePage) fadeApp() // 路由淡入（第 4 期 §4 正主）只跨页；同页重画（自评三键/考我发消息/切主题语言）不淡入不闪（第 6 期 A2，判据同 1425 行 samePage）
   if (page === 'i' && t) startInterview(t)
   if (page === 'g' && t?.gaps[+sub] && !t.gaps[+sub].study && !busyM.has(`gap:${t.id}:${+sub}`)) genStudy() // 同条已在生成就静默跳过（自动路径不弹提示）
   if (page === 'jobs') renderJobs()
@@ -1649,10 +1649,11 @@ function recordPractice(key, m) {
     route()
   })
 }
-const assess = key => `<div class=assess>${L('练完自评：', 'Self-rate:')}
-<button class="chip" onclick="recordPractice('${key}',0)">${L('还不会', "Don't know it")}</button>
-<button class="chip" onclick="recordPractice('${key}',1)">${L('有点模糊', 'Fuzzy')}</button>
-<button class="chip on" onclick="recordPractice('${key}',2)">${L('掌握了', 'Got it')}</button></div>`
+const assess = key => { const m = S.practice?.items?.[key]?.m // 第 6 期 A5：按当前掌握态回显高亮（原来「掌握了」恒 .on 误导；未评过=三键全不亮）
+  return `<div class=assess>${L('练完自评：', 'Self-rate:')}
+<button class="chip ${m === 0 ? 'on' : ''}" onclick="recordPractice('${key}',0)">${L('还不会', "Don't know it")}</button>
+<button class="chip ${m === 1 ? 'on' : ''}" onclick="recordPractice('${key}',1)">${L('有点模糊', 'Fuzzy')}</button>
+<button class="chip ${m === 2 ? 'on' : ''}" onclick="recordPractice('${key}',2)">${L('掌握了', 'Got it')}</button></div>` }
 
 // ---------- 概念笔记本 ----------
 const noteOf = id => (S.notes || []).find(x => x.id === id)
@@ -1921,8 +1922,8 @@ ${readingHTML()}
 <div class="statband">
   <button class="stat" onclick="${jump('rdue')}"><b class="${due.length ? 'hot' : ''}">${due.length}</b><small>${L('待复习', 'Due')}</small></button>
   <button class="stat" onclick="${jump('rwrong')}"><b class="${wrong.length ? 'hot' : ''}">${wrong.length}</b><small>${L('错题', 'Mistakes')}</small></button>
-  <button class="stat"><b>${P.log?.[today()] || 0}</b><small>${L('今日已练', 'Done today')}</small></button>
-  <button class="stat"><b>${P.streak || 0}<i>${L('天', 'd')}</i></b><small>${L('连续', 'Streak')}</small></button>
+  <div class="stat"><b>${P.log?.[today()] || 0}</b><small>${L('今日已练', 'Done today')}</small></div>
+  <div class="stat"><b>${P.streak || 0}<i>${L('天', 'd')}</i></b><small>${L('连续', 'Streak')}</small></div>
 </div>
 <h2 id="rdue">${L('今日待复习', 'Due today')} <small>${L('到期的知识点，不会的排前面', 'Due items, weakest first')}</small></h2>
 ${due.slice(0, 12).map(x => `<a class="row more bar-${x.m === 0 ? 'bad' : x.m === 1 ? 'warn' : 'ok'}" href="${x.href}"><b>${esc(x.label)}</b><small>${esc(x.sub)}</small></a>`).join('') || emptyHTML('☕', L('今天没有到期的复习', 'Nothing due today'), L('练下面的领域卡，或等每日一题', 'Practice a domain card below or wait for the daily question'), `#/domains|${L('去领域卡开始练习', 'Go practice a domain')}`)}

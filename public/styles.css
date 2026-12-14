@@ -231,7 +231,7 @@ pre { white-space: pre-wrap; font: inherit; margin: 6px 0; }
 /* ---- 10. 消息与阅读区 ----------------------------------------------------- */
 .msg { padding: var(--sp-2) var(--sp-3); margin: var(--sp-2) 0; border-radius: 14px; max-width: 85%; white-space: pre-wrap; width: fit-content; }
 .msg.assistant { background: var(--card); }
-.msg.user { background: var(--accent); color: var(--on-accent); margin-left: auto; }
+.msg.user { background: var(--accent-soft); color: var(--text-1); margin-left: auto; } /* 第 6 期 B2：对齐 .msg2.me 的 soft 风格（interview/session 用户气泡去实底） */
 .msg .chip { font-size: var(--fs-footnote); padding: 3px var(--sp-3); margin: 6px 0 0; }
 .msg.md { max-width: 100%; }
 .tren { margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px dashed var(--line); font-size: var(--fs-subhead); opacity: .8; } /* 按需译文：英文附在中文下方 */
@@ -362,7 +362,8 @@ body.busy #busybar { opacity: 1; visibility: visible; transform: translateX(-50%
 
 /* ---- 15. 数字带（首页/练习：去卡片框一行 N 段，竖发丝分隔） ---- */
 .statband { display: flex; margin: var(--sp-2) 0 var(--sp-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
-.statband .stat { flex: 1; min-width: 0; display: grid; place-items: center; gap: 1px; padding: var(--sp-2) var(--sp-1); color: inherit; text-align: center; border: 0; background: none; cursor: pointer; font: inherit; min-height: 56px; }
+.statband .stat { flex: 1; min-width: 0; display: grid; place-items: center; gap: 1px; padding: var(--sp-2) var(--sp-1); margin: 0; color: inherit; text-align: center; border: 0; background: none; cursor: default; font: inherit; min-height: 56px; } /* 第 6 期 B6：非动作格（div）不再 button 化/pointer；margin 归零剥掉全局 button 6px 外距（与 home 锚点格几何一致）；a[href] 走浏览器原生指针 */
+.statband button.stat { cursor: pointer; }
 .statband .stat + .stat { border-left: 1px solid var(--line); }
 .statband .stat b { font-size: var(--fs-title); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .statband .stat b i { font-style: normal; font-size: var(--fs-footnote); opacity: .55; }
@@ -553,7 +554,8 @@ body.sheetopen #busybar > * { visibility: hidden; }
 
 /* ---- 33. 桌面双栏：目标页（左概要 / 右内容） ---- */
 .tcols { display: block; }
-.tleft, .tright { display: block; }
+.tleft { display: contents; } /* 第 6 期 A1：移动端不生成盒——.tanchors 的 sticky 约束块回到 .tcols（横跨整页），锚点吸顶修复（四期包进 .tleft 后约束块只剩概要高约 110px 的回归）；桌面在 §36 恢复 block+sticky 左栏 */
+.tright { display: block; }
 .tml { display: none; } /* 时间线缩略：仅桌面左栏显示 */
 
 /* ---- 34. 桌面双栏：岗位雷达（左列表 / 右预览） ---- */
@@ -574,9 +576,9 @@ body.sheetopen #busybar > * { visibility: hidden; }
 
 /* ---- 36. 桌面 ≥900px：双栏 + 正文列宽 ---- */
 @media (min-width: 900px) {
-  /* 目标页：左 300 概要（吸顶）右内容 */
+  /* 目标页：左 300 概要（吸顶）；第 6 期 B4：超高左栏内滚（max-height 内 overflow，底部可达） */
   .tcols { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
-  .tleft { position: sticky; top: calc(var(--sp-5) + env(safe-area-inset-top)); }
+  .tleft { display: block; position: sticky; top: calc(var(--sp-5) + env(safe-area-inset-top)); max-height: calc(100vh - var(--sp-5) - env(safe-area-inset-top) - var(--sp-4)); overflow-y: auto; }
   .tanchors { margin: 0; padding-inline: 0; border-bottom: 0; } /* 左栏内不再整幅吸顶（右栏滚动时左栏已 sticky） */
   .tml { display: block; margin-top: var(--sp-2); }
   .tmli { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-1) 0 var(--sp-1) var(--sp-4); position: relative; font-size: var(--fs-footnote); }
@@ -587,7 +589,7 @@ body.sheetopen #busybar > * { visibility: hidden; }
   .tmli small { color: var(--text-3); }
   /* 岗位雷达：左 340 列表右预览 */
   .jcols { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
-  #jobpreview { display: block; position: sticky; top: calc(var(--sp-4) + env(safe-area-inset-top)); }
+  #jobpreview { display: block; position: sticky; top: calc(var(--sp-4) + env(safe-area-inset-top)); max-height: calc(100vh - var(--sp-4) - env(safe-area-inset-top) - var(--sp-4)); overflow-y: auto; } /* 第 6 期 B4：超高预览内滚（底部可达） */
   #jobpreview:empty::before { content: ""; }
   .jrow { display: block; width: 100%; text-align: left; padding: var(--sp-2) var(--sp-3); margin: 0 0 var(--sp-1); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); color: inherit; cursor: pointer; min-height: 56px; }
   .jrow.on { border-color: var(--accent); background: var(--accent-soft); }
