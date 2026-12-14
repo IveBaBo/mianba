@@ -18,6 +18,12 @@ const XUEXI = process.env.XUEXI_DIR || '/opt/xuexi' // xl 课程库镜像目录�
 const CODEMAP = process.env.CODEMAP_DIR || path.join(DATA, 'codemap') // 代码档案 digest 目录（Phase 0 产物），本地开发无此目录时 /api/codemap 一律 404
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.md': 'text/markdown; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' }
 
+// 书籍知识卡注入（2026-12-14-02）：启动时载入 data/books/（index+manifest+文件数三方对账，卡库缺失/对不上
+// 记日志降级为不注入，绝不炸服务）；chat() 里唯一一处调用 inject()——前端 chat()/askJSON()/直调全部经
+// /api/chat 走到这，双链路共用同一注入函数。总开关 BOOK_INJECT=off（默认开），关闭后 prompt 与现状逐字一致。
+const BOOKS = require('./books')
+const books = BOOKS.init()
+
 fs.mkdirSync(DATA, { recursive: true })
 
 // 客户端支持 gzip 且压缩有收益时压缩（手机走 tailnet 中继链路慢，1MB 的岗位列表压缩后只有 ~1/5）
@@ -81,7 +87,7 @@ async function chat({ system, messages, json, max_tokens, temperature, reasoning
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY}` },
     body: JSON.stringify({
       model: LLM_MODEL,
-      messages: [{ role: 'system', content: system }, ...messages],
+      messages: [{ role: 'system', content: BOOKS.inject(books, system, messages) }, ...messages],
       max_tokens: Number.isFinite(mt) && mt >= 1 ? Math.min(Math.round(mt), 24576) : 2048, // 端点上限 131072，应用侧 24K 封顶防误传（2026-11-28-03：high 思考计入预算，课程节实测思考 ~11.7K，16K 装不下）
       temperature: Number.isFinite(tp) ? Math.min(Math.max(tp, 0), 2) : 0.7,
       ...(effort && { reasoning_effort: effort }),
