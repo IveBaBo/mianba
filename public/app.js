@@ -1021,9 +1021,11 @@ ${S.resume ? `<a class="btn primary wide" href="#/new">${L('＋ 新建目标岗�
 }
 
 // 空态组件（§3-10：图标+一句话+行动按钮）——纯展示拼装，行为零碰
-const emptyHTML = (ico, line, sub, action = '') => {
+// action=`#/路由|文案` 渲染真链；act=`语句|文案` 渲染动作 button（第 6 期 C2：无路由的空态动作不再走 js 伪协议假链）
+const emptyHTML = (ico, line, sub, action = '', act = '') => {
   const [href, label] = action ? action.split('|') : []
-  return `<div class="empty"><span class="eico">${ico}</span><p>${esc(line)}</p>${sub ? `<small>${esc(sub)}</small>` : ''}${href ? `<a class="btn" href="${href}">${esc(label)}</a>` : ''}</div>`
+  const [code, btxt] = act ? act.split('|') : []
+  return `<div class="empty"><span class="eico">${ico}</span><p>${esc(line)}</p>${sub ? `<small>${esc(sub)}</small>` : ''}${href ? `<a class="btn" href="${href}">${esc(label)}</a>` : ''}${code ? `<button class="btn" onclick="${code}">${esc(btxt)}</button>` : ''}</div>`
 }
 
 const domainsPage = () => `${back('#/')}<h1>${L('领域建模', 'Domain modeling')}</h1>
@@ -1129,7 +1131,7 @@ const delProject = id => {
 }
 
 const mePage = () => `<h1>${L('我的', 'Me')}</h1>
-<a class="row more" href="javascript:openSearch()">🔍 ${L('搜索', 'Search')}<small>${L('领域 / 课程节 / 目标 / 笔记 / 知识卡 · 快捷键 /', 'Domains / sections / targets / notes / cards · hotkey /')}</small></a>
+<button class="row more" onclick="openSearch()">🔍 ${L('搜索', 'Search')}<small>${L('领域 / 课程节 / 目标 / 笔记 / 知识卡 · 快捷键 /', 'Domains / sections / targets / notes / cards · hotkey /')}</small></button>
 <h2>${L('外观', 'Appearance')}</h2>
 <div class="card">
 <div class=chips>${[['auto', L('🌓 跟随系统', '🌓 Auto')], ['light', L('☀️ 浅色', '☀️ Light')], ['dark', L('🌙 深色', '🌙 Dark')]].map(([v, n]) =>
@@ -1327,7 +1329,7 @@ ${done.length ? `<details class=fold><summary>${L(`✅ 简历能证明的 ${done
 <h2 id="sdom">${L('领域建模', 'Domain modeling')} <small>${L('面试官爱考「让你设计一个 X」', 'Interviewers love "design an X" questions')}</small></h2>
 ${(t.domains || []).map((n, i) => { const d = S.domains?.find(x => x.name === n)
   return d ? `<a class="row more" href="#/d/${d.id}"><b>${esc(n)}</b><small>${L('已有知识卡，点进去复习或「考我」', 'Knowledge card exists — open to review or get quizzed')}</small></a>`
-    : `<div class=card><b>${esc(n)}</b><button class=btn onclick="genDomainFromTarget('${t.id}', ${i})">${L('生成知识卡', 'Generate knowledge card')}</button></div>` }).join('') || emptyHTML('🗺', L('还没识别这个岗位涉及的领域', 'No domains detected for this role yet'), '', `javascript:detectDomains('${t.id}')|${L('从 JD 识别领域', 'Detect domains from JD')}`)}
+    : `<div class=card><b>${esc(n)}</b><button class=btn onclick="genDomainFromTarget('${t.id}', ${i})">${L('生成知识卡', 'Generate knowledge card')}</button></div>` }).join('') || emptyHTML('🗺', L('还没识别这个岗位涉及的领域', 'No domains detected for this role yet'), '', '', `detectDomains('${t.id}')|${L('从 JD 识别领域', 'Detect domains from JD')}`)}
 <button onclick="detectDomains('${t.id}')">${t.domains?.length ? L('重新识别领域', 'Re-detect domains') : L('从 JD 识别领域', 'Detect domains from JD')}</button>
 <h2 id="sres">${L('定制简历', 'Tailored resume')}</h2>
 ${t.tailored ? `<details><summary>${L('查看定制版', 'View tailored version')}</summary><pre>${esc(t.tailored)}</pre><button onclick="copyTailored('${t.id}')">${L('复制', 'Copy')}</button></details>` : ''}
@@ -1351,7 +1353,7 @@ const gapPage = (t, i) => {
 <small>${L('简历证据', 'Resume evidence')}</small><div class="qev">${esc(g.evidence || L('简历里没找到能证明这一条的经历', 'No resume evidence found for this requirement'))}</div>
 <blockquote class="qprobe">${esc(g.probe)}</blockquote></div>
 <h2>${L('相关概念', 'Key concepts')} <small>${L('点一个让 AI 展开讲', 'Tap one for a deep dive from AI')}</small></h2>
-${st ? st.concepts.map((c, k) => `<a class="row more" href="javascript:askConcept(${k})"><b>${esc(c.name)}</b><small class="clamp">${mdInline(txt(c.explain))}</small></a>`).join('') : `<small>${L('生成中…', 'Generating…')}</small>`}
+${st ? st.concepts.map((c, k) => `<button class="row more" onclick="askConcept(${k})"><b>${esc(c.name)}</b><small class="clamp">${mdInline(txt(c.explain))}</small></button>`).join('') : `<small>${L('生成中…', 'Generating…')}</small>`}
 <h2>${L('回答思路', 'Answer approach')} ${st ? `<button class="link" onclick="genStudy(true)">${L('重新生成', 'Regenerate')}</button>` : ''}</h2>
 ${st ? `<div class="card md">${md(txt(st.approach))}</div>` : `<small>${L('生成中…', 'Generating…')}</small>`}
 <h2>${L('问 AI', 'Ask AI')} ${g.chat?.length ? `<button class="link danger" onclick="clearGapChat()">${L('清空对话', 'Clear chat')}</button>` : ''}</h2>
@@ -1796,9 +1798,9 @@ function readingHTML() {
   if (!list.length) return ''
   const [cur] = list
   return `<div class="card rdhero">
-<a class="rgo" href="javascript:resumeReading(${esc(JSON.stringify(cur))})"><b>📖 ${L('继续学习', 'Continue reading')}：${esc(cur.title)}</b></a>
+<button class="rgo" onclick="resumeReading(${esc(JSON.stringify(cur))})"><b>📖 ${L('继续学习', 'Continue reading')}：${esc(cur.title)}</b></button>
 <div class="rmeta"><small>${esc(cur.domName)} · ${agoRead(cur.at)}</small><button id="rhistbtn" class="link" onclick="toggleRHist(this)">${L('历史', 'History')} ${rHistOpen ? '▴' : '▾'}</button></div>
-<div id="rhist"${rHistOpen ? '' : ' hidden'}>${list.map((r, i) => `<a class="rrow${i === 0 ? ' cur' : ''}" href="javascript:resumeReading(${esc(JSON.stringify(r))})">${i === 0 ? `<span class="pill ok">${L('当前', 'Current')}</span>` : ''}<b>${esc(r.title)}</b><small>${esc(r.domName)} · ${agoRead(r.at)}</small></a>`).join('')}</div>
+<div id="rhist"${rHistOpen ? '' : ' hidden'}>${list.map((r, i) => `<button class="rrow${i === 0 ? ' cur' : ''}" onclick="resumeReading(${esc(JSON.stringify(r))})">${i === 0 ? `<span class="pill ok">${L('当前', 'Current')}</span>` : ''}<b>${esc(r.title)}</b><small>${esc(r.domName)} · ${agoRead(r.at)}</small></button>`).join('')}</div>
 </div>`
 }
 function toggleRHist(btn) {
@@ -1906,10 +1908,10 @@ function qsPaint() {
   if (!el) return
   const q = String($('#qsbox')?.value || '').trim()
   el.innerHTML = qsRes.length
-    ? qsRes.map((r, i) => `<a class="qsrow${i === qsSel ? ' on' : ''}" href="javascript:qsGo(${i})"><svg class="qsico" viewBox="0 0 16 16" aria-hidden="true">${QS_ICONS[r.type] || QS_ICONS.domain}</svg><span class="qsmain"><b>${qMark(r.label, q)}</b><small>${esc(r.sub)}</small></span></a>`).join('')
+    ? qsRes.map((r, i) => `<a class="qsrow${i === qsSel ? ' on' : ''}" href="${esc(r.hash)}" onclick="closeSearch()"><svg class="qsico" viewBox="0 0 16 16" aria-hidden="true">${QS_ICONS[r.type] || QS_ICONS.domain}</svg><span class="qsmain"><b>${qMark(r.label, q)}</b><small>${esc(r.sub)}</small></span></a>`).join('')
     : `<div class="qsrow none"><small>${L('无匹配结果', 'No matches')}</small></div>`
 }
-function qsGo(i) { // 直达并关浮层（hash 变更 → route 兜底再关一次）
+function qsGo(i) { // 键盘路径（Enter）直达并关浮层；结果行已真链化（href=r.hash+onclick 只关浮层），鼠标/触屏点行走默认导航
   const r = qsRes[i]
   closeSearch()
   if (r) location.hash = r.hash

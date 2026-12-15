@@ -213,6 +213,12 @@ button, .btn { font: inherit; font-size: var(--fs-subhead); line-height: 1.2; mi
                background: var(--surface); color: var(--text-1); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .danger { color: var(--bad); }
+/* 第 6 期 C2：js 伪协议假链入口收编——纯动作伪链锚换 <button> 后的壳对齐。
+   剥全局 button 形态（44 触达/边框/实底/居中/fs-subhead），几何外观交还 .row/.rgo/.rrow/.qsrow 既有类规则（与换壳前逐属性等值）。
+   button.row 保留 .row 的边框/底色（类规则接管，此处不重设）；hover/active 无需加规则——571 行 button:hover 与 a.row:hover 声明全等。 */
+button.row, button.rgo, button.rrow, button.qsrow { width: 100%; min-height: 0; font-size: inherit; line-height: inherit; text-align: inherit; } /* width:100%——button 是表单控件，display:block 也按内容收缩（实测 305.77px），须显式拉满对齐锚的块宽 */
+button.rgo, button.rrow, button.qsrow { border: 0; background: none; }
+button.rgo { padding: 0; margin: 0; color: var(--accent); } /* rgo 锚点色原自全局 a{color:accent}，换 button 需显式保色 */
 .card .btn { font-size: var(--fs-subhead); padding: 6px var(--sp-3); min-height: 36px; margin-block: -4px; } /* 卡内密集档：36+负外距补偿（视觉密度不变、命中 44） */
 .chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
@@ -260,8 +266,8 @@ details.deepblk summary { cursor: pointer; color: var(--accent); }
 .md table { border-collapse: collapse; font-size: var(--fs-subhead); }
 .md th, .md td { border: 1px solid var(--line); padding: var(--sp-1) var(--sp-2); text-align: left; vertical-align: top; min-width: 4.5em; }
 .md th { background: var(--card); }
-a.more { position: relative; padding-right: 28px; }
-a.more::after { content: "›"; position: absolute; right: var(--sp-3); top: 50%; transform: translateY(-50%); opacity: .4; font-size: var(--fs-title); }
+a.more, button.more { position: relative; padding-right: 28px; }
+a.more::after, button.more::after { content: "›"; position: absolute; right: var(--sp-3); top: 50%; transform: translateY(-50%); opacity: .4; font-size: var(--fs-title); }
 .card details { margin: 6px 0; font-size: var(--fs-subhead); }
 .card summary { cursor: pointer; color: var(--accent); }
 
