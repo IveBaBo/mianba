@@ -67,6 +67,7 @@ function applyLang() {
   const be = $('#selbar [data-i=explain]'); if (be) be.textContent = L('📖 讲解', '📖 Explain')
   const bn = $('#selbar [data-i=note]'); if (bn) bn.textContent = L('📒 记笔记', '📒 Save note')
   const ls = $('#app .loading small'); if (ls) ls.textContent = L('加载中…', 'Loading…')
+  const qs = $('#qsearch'); if (qs) qs.setAttribute('aria-label', L('快速搜索', 'Quick search')) // 6e B5：dialog 标签随语言（openSearch 开层时也刷）
 }
 function setLang(l) { localStorage.setItem('mianba.lang', l); applyLang(); route() }
 applyLang() // 静态骨架先翻好；页面内字符串在各自渲染处 L()，切语言走 route() 重画
@@ -1873,17 +1874,28 @@ function buildIndex() {
   }
   return out
 }
+let qsTrigger = null // 6e B5：打开时记触发元素（/ 键唤起=body 时为空），关闭时焦点回收
 function openSearch() {
   if (!buildIndex().length) return // 索引空（无领域/目标/笔记/知识卡）：唤起无效不炸
   const el = $('#qsearch'), box = $('#qsbox')
   if (!el || !box) return
+  const a = document.activeElement // 先记触发元素再动焦点（重开时旧值作废；焦点已在浮层内不算触发）
+  qsTrigger = a && a !== document.body && !el.contains(a) ? a : null
   el.hidden = false
+  el.setAttribute('aria-label', L('快速搜索', 'Quick search')) // B5：dialog 标签随语言（静态骨架由 applyLang 兜）
   box.value = ''
   box.placeholder = L('搜索：领域 / 课程节 / 目标 / 笔记 / 知识卡…', 'Search domains / sections / targets / notes / cards…')
   qsFilter()
-  box.focus() // 移动端唤起键盘直接输；桌面 `/` 唤起即打字
+  box.focus() // 移动端唤起键盘直接输；桌面 `/` 唤起即打字（6e 核实：2026-12-08-01 起既有行为，B5 沿用不另加）
 }
-function closeSearch() { const el = $('#qsearch'); if (el) el.hidden = true }
+function closeSearch() { // 关层 + B5 焦点回收触发元素：元素仍在 DOM 才回收；已随导航重画则自然回落 body（与旧行为一致）
+  const el = $('#qsearch')
+  if (el) el.hidden = true
+  const back = qsTrigger
+  qsTrigger = null
+  if (back && back.isConnected) back.focus()
+  else if (el && el.contains(document.activeElement)) document.activeElement.blur() // 无触发元素（/ 键 body 唤起）：不留焦点在已藏浮层内，回落 body
+}
 function qsFilter() { // input 事件实时过滤：label+sub 小写包含；空查询给前 8 条（可当速览目录用）
   const q = String($('#qsbox')?.value || '').trim().toLowerCase()
   const idx = buildIndex()
@@ -1924,6 +1936,16 @@ function qsKey(e) { // 搜索框键盘：↑↓ 选择、Enter 直达、Esc 关�
     $('#qsres')?.children?.[qsSel]?.scrollIntoView?.({ block: 'nearest' })
   } else if (e.key === 'Enter') { e.preventDefault(); qsGo(qsSel) }
   else if (e.key === 'Escape') { e.preventDefault(); closeSearch() }
+}
+function qsTrap(e) { // 6e B5 轻量 focus trap（零依赖）：Tab 在浮层内首尾循环——容器级 onkeydown（index.html），
+  // 浮层可聚焦=输入框+结果真链（.qsrow.none 是 div 不可聚焦）；首尾各自环回、中间走自然序，Shift 方向对称
+  if (e.key !== 'Tab') return
+  const el = $('#qsearch')
+  const f = [...el.querySelectorAll('input, a[href], button, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled)
+  if (!f.length) return
+  const cur = document.activeElement
+  const atEdge = e.shiftKey ? (cur === f[0] || !el.contains(cur)) : (cur === f[f.length - 1] || !el.contains(cur))
+  if (atEdge) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus() }
 }
 
 // 练习主页：数字带 + 语义色条列表 + 进度环领域卡 + 空态（UI 第 2 期 §5-1）

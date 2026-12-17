@@ -587,6 +587,9 @@ body.sheetopen #busybar > * { visibility: hidden; }
   /* 第 6 期 D（B1）：双栏两页容器放宽 760→1100——body:has 按 .tcols/.jcols 在 DOM 圈定（全仓仅目标页/雷达页用），
      其余页 760 上限与 <900 视口零变（规则只在本媒体块内，不碰 app.js）；双栏内部结构/sticky 内滚不动 */
   body:has(.tcols), body:has(.jcols) { max-width: 1100px; }
+  /* 6e（B1 附记留观）：搜索浮层与放宽后内容同宽——同 :has 圈定两页（浮层是 body 直子，随在位页走），
+     观感「窄浮层 760 宽内容 1100」收口；其余页浮层 760=正文 760、<900 视口与 §14 基线零变（居中不变） */
+  body:has(.tcols) #qsearch, body:has(.jcols) #qsearch { max-width: 1100px; }
   /* 目标页：左 300 概要（吸顶）；第 6 期 B4：超高左栏内滚（max-height 内 overflow，底部可达） */
   .tcols { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
   .tleft { display: block; position: sticky; top: calc(var(--sp-5) + env(safe-area-inset-top)); max-height: calc(100vh - var(--sp-5) - env(safe-area-inset-top) - var(--sp-4)); overflow-y: auto; }

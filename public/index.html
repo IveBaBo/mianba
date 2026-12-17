@@ -20,7 +20,7 @@
   <a href="#/practice" data-t=practice><span class=ico>🎯</span><span class=tlabel>练习</span></a>
   <a href="#/me" data-t=me><span class=ico>👤</span><span class=tlabel>我的</span></a>
 </nav>
-<div id=qsearch hidden><input id=qsbox autocomplete=off oninput="qsFilter()" onkeydown="qsKey(event)"><div id=qsres></div></div><!-- 全局快速搜索：placeholder/结果由 openSearch/qsPaint 动态填；hidden 初始关闭 -->
+<div id=qsearch hidden role=dialog aria-modal=true aria-label="快速搜索" onkeydown="qsTrap(event)"><input id=qsbox autocomplete=off oninput="qsFilter()" onkeydown="qsKey(event)"><div id=qsres></div></div><!-- 全局快速搜索：placeholder/结果由 openSearch/qsPaint 动态填；hidden 初始关闭；6e B5：dialog 语义+aria-label（applyLang/openSearch 随语言刷新）+容器级 qsTrap 键盘事件（Tab 首尾循环） -->
 <div id=selbar><button class="chip" data-i=explain onclick="explainTerm(selInfo.term, selInfo.src, selInfo.ctx)">📖 讲解</button><button class="chip" data-i=note onclick="noteTerm(selInfo.term, '', selInfo.src)">📒 记笔记</button></div>
 <div id=sheet></div>
 <div id=busybar><span class=spin></span><span id=busylabel>AI 思考中</span> <b id=busysec></b><span class=chev>▾</span></div><!-- 点击/拖动统一走 bindBusyDrag 的 Pointer Events（位移 >6px 判拖），onclick 移除防拖完误触面板 -->
