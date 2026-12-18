@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // 书籍知识卡注入测试（2026-12-14-02）：桩测（检索单测：命中/零命中/上限截断/权重/降级/开关）+
 // 真链路形状测试（stub LLM 捕获发往 LLM 的 prompt：开关关=与 main 基线逐字一致、命中=恰追加 bookBlock）。
+// 2026-12-18-01 扩展：翻译链豁免 e2e（E7-E9）——translate:true 标记跳过注入与基线逐字一致、
+// 无标记同题照常注入、总开关优先级不变（关=含翻译全关）、标记不渗入 LLM 请求体。
 // 卡片全部自造短样例（无任何真实书籍正文）；用 nvm 的 node ≥18 跑（本机默认 node 16 无 fetch）：
 //   /Users/barry/.nvm/versions/node/v22.23.3/bin/node tools/books-test.js
 'use strict'
@@ -128,12 +130,15 @@ ok('D5 命中卡全丢失 → 不注入（原样）', books.inject(st, SYS, U('�
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mianba-books-e2e-'))
   fs.mkdirSync(path.join(tmp, 'base'))
   fs.writeFileSync(path.join(tmp, 'base/server.js'), require('child_process').execSync('git show main:server.js', { cwd: ROOT }).toString())
+  fs.writeFileSync(path.join(tmp, 'base/books.js'), require('child_process').execSync('git show main:books.js', { cwd: ROOT }).toString()) // aae1476 起 main 的 server 依赖 ./books，基线目录要带上；目录里无 data/books → init 降级零注入，「main 基线」口径=12-14-02 的改前/开关关（逐字同）
   const spawnSrv = (cwd, port, extra = {}) => new Promise((okS, noS) => {
     const p = spawn(NODE, ['server.js'], { cwd, env: { ...process.env, PORT: String(port), LLM_KEY: 'test', LLM_URL: 'http://127.0.0.1:8781/v1', ...extra }, stdio: 'ignore' })
     const t = setTimeout(() => okS(p), 1200); p.on('error', e => { clearTimeout(t); noS(e) })
   })
   const BODY = sys => JSON.stringify({ system: sys, messages: [{ role: 'user', content: '样例概念甲 和 样例概念乙 怎么选型？给出取舍。' }], max_tokens: 100, temperature: 0.4, reasoning_effort: 'low' })
   const BODY2 = sys => JSON.stringify({ system: sys, messages: [{ role: 'user', content: '请帮我润色一段自我介绍，突出沟通与协作。' }], max_tokens: 100, temperature: 0.4, reasoning_effort: 'low' })
+  // 翻译链豁免（2026-12-18-01）：P.trans 直调形状——同 BODY 命中题 + translate:true，其余字段一字不差
+  const BODYT = sys => JSON.stringify({ system: sys, messages: [{ role: 'user', content: '样例概念甲 和 样例概念乙 怎么选型？给出取舍。' }], max_tokens: 100, temperature: 0.4, reasoning_effort: 'low', translate: true })
   const ask = async (port, body) => { const r = await fetch(`http://127.0.0.1:${port}/api/chat`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }); return r.json() }
 
   const pBase = await spawnSrv(path.join(tmp, 'base'), 8791)
@@ -142,13 +147,18 @@ ok('D5 命中卡全丢失 → 不注入（原样）', books.inject(st, SYS, U('�
   try {
     const j0 = await ask(8791, BODY('你是面试辅导。')), j1 = await ask(8793, BODY('你是面试辅导。')), j2 = await ask(8792, BODY('你是面试辅导。'))
     const j3 = await ask(8791, BODY2('你是简历顾问。')), j4 = await ask(8793, BODY2('你是简历顾问。')), j5 = await ask(8792, BODY2('你是简历顾问。'))
-    ok('E1 服务正常应答（stub 链路通）', j0.content === 'ok' && j2.content === 'ok' && j5.content === 'ok')
-    const [bHit, offHit, onHit, bMiss, offMiss, onMiss] = captured.map(c => JSON.stringify(c))
+    // translate 标记：基线（main 不识此字段、天然逐字同无标记）× 开关关 × 开关开 三方对照
+    const j6 = await ask(8791, BODYT('你是面试辅导。')), j7 = await ask(8793, BODYT('你是面试辅导。')), j8 = await ask(8792, BODYT('你是面试辅导。'))
+    ok('E1 服务正常应答（stub 链路通）', j0.content === 'ok' && j2.content === 'ok' && j5.content === 'ok' && j8.content === 'ok')
+    const [bHit, offHit, onHit, bMiss, offMiss, onMiss, bT, offT, onT] = captured.map(c => JSON.stringify(c))
     ok('E2 开关关 → 发往 LLM 的请求体与 main 基线逐字一致（命中题）', offHit === bHit)
     ok('E3 开关开+命中 → 恰在 system 尾部追加 <参考书目> block', onHit !== bHit && JSON.parse(onHit).messages[0].content.startsWith('你是面试辅导。\n\n<参考书目>') && JSON.parse(onHit).messages[0].content.endsWith('</参考书目>'))
     ok('E4 开关开+命中 → 请求体其余字段（model/max_tokens/…）与基线一致', (() => { const a = JSON.parse(bHit), b = JSON.parse(onHit); const a2 = { ...a, messages: null }, b2 = { ...b, messages: null }; const am = a.messages.slice(1), bm = b.messages.slice(1); return JSON.stringify(a2) === JSON.stringify(b2) && JSON.stringify(am) === JSON.stringify(bm) })())
     ok('E5 零命中题 → 开与关、与基线三方逐字一致', onMiss === bMiss && offMiss === bMiss)
     ok('E6 上限 3：命中题只注入 ≤3 卡（样例甲+乙两卡在 block 里）', ((JSON.parse(onHit).messages[0].content.match(/《样例书/g)) || []).length === 2)
+    ok('E7 translate 标记 → 开关开也不注入：与 main 基线同题逐字一致（基线对未知字段本就忽略，bT===bHit 钉死）', onT === bT && bT === bHit)
+    ok('E8 开关优先级不变（关=含翻译全关）且 translate 不渗入 LLM 请求体', offT === bT && !('translate' in JSON.parse(onT)))
+    ok('E9 无标记同题照常注入——差异恰由 translate 标记引入', onT !== onHit)
   } finally {
     ;[pBase, pOn, pOff].forEach(p => p.kill()); stub.close()
     fs.rmSync(tmp, { recursive: true, force: true }); fs.rmSync(FIX, { recursive: true, force: true }); fs.rmSync(FIX2, { recursive: true, force: true })

@@ -21,6 +21,8 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 // 书籍知识卡注入（2026-12-14-02）：启动时载入 data/books/（index+manifest+文件数三方对账，卡库缺失/对不上
 // 记日志降级为不注入，绝不炸服务）；chat() 里唯一一处调用 inject()——前端 chat()/askJSON()/直调全部经
 // /api/chat 走到这，双链路共用同一注入函数。总开关 BOOK_INJECT=off（默认开），关闭后 prompt 与现状逐字一致。
+// 翻译链豁免（2026-12-18-01）：P.trans 直调带 translate:true——纯翻译指令与 DIRECTIVE（引用+出处行）冲突，
+// chat() 见标记跳过 inject、只豁免不改其他参数；总开关优先级不变（off=全关，含翻译）。
 const BOOKS = require('./books')
 const books = BOOKS.init()
 
@@ -78,7 +80,7 @@ const readBody = req => new Promise((ok, fail) => {
 // 生成参数由前端按场景传：生成类 max_tokens 24576（2026-11-28-03） + temperature 0.4 + reasoning_effort high，对话类走默认（2048/0.7/low）。
 // 2026-11-22 服务器实测（coding 端点 + glm-5.3）：max_tokens 合法范围 [1,131072] 且被严格执行；思考 token 计入 max_tokens 预算；
 // reasoning_effort low/high 均被接受且生效（low 时思考≈0）。thinking:{type:'disabled'} 已删：GLM-5.3 系列不支持关思考，字段在标准端点会直接 400。
-async function chat({ system, messages, json, max_tokens, temperature, reasoning_effort }) {
+async function chat({ system, messages, json, max_tokens, temperature, reasoning_effort, translate }) {
   if (!KEY) throw new Error('服务端没配 LLM_KEY / LLM_KEY not configured on server')
   const mt = Number(max_tokens), tp = Number(temperature)
   const effort = ['low', 'medium', 'high', 'max'].includes(reasoning_effort) ? reasoning_effort : ''
@@ -87,7 +89,7 @@ async function chat({ system, messages, json, max_tokens, temperature, reasoning
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY}` },
     body: JSON.stringify({
       model: LLM_MODEL,
-      messages: [{ role: 'system', content: BOOKS.inject(books, system, messages) }, ...messages],
+      messages: [{ role: 'system', content: translate ? system : BOOKS.inject(books, system, messages) }, ...messages], // translate（P.trans 直调标记）跳过注入——译文不带参考书目与出处行
       max_tokens: Number.isFinite(mt) && mt >= 1 ? Math.min(Math.round(mt), 24576) : 2048, // 端点上限 131072，应用侧 24K 封顶防误传（2026-11-28-03：high 思考计入预算，课程节实测思考 ~11.7K，16K 装不下）
       temperature: Number.isFinite(tp) ? Math.min(Math.max(tp, 0), 2) : 0.7,
       ...(effort && { reasoning_effort: effort }),

@@ -560,8 +560,9 @@ async function translateRec(btn, rec, loc) { // loc：调用点定位串（g:/d:
     btn.disabled = true
     btn.textContent = L('译 EN…', 'Translating…')
     try {
-      // 翻译要输出英文，绕开 chat() 的恒定中文指令，单独直调；reasoning_effort low 同 askJSON：不带 effort 时默认档思考会吃光 max_tokens 导致译文截断（2026-11-28 排查）
-      const r = await api('/api/chat', { system: P.trans, messages: [{ role: 'user', content: rec.explain ?? rec.content }], reasoning_effort: 'low' }, 'POST', llmTimeout())
+      // 翻译要输出英文，绕开 chat() 的恒定中文指令，单独直调；reasoning_effort low 同 askJSON：不带 effort 时默认档思考会吃光 max_tokens 导致译文截断（2026-11-28 排查）。
+      // translate:true（2026-12-18-01）服务端跳过书籍卡注入：纯翻译指令与 DIRECTIVE 冲突，译文也不该带「——《书名》·章节」出处行
+      const r = await api('/api/chat', { system: P.trans, messages: [{ role: 'user', content: rec.explain ?? rec.content }], reasoning_effort: 'low', translate: true }, 'POST', llmTimeout())
       // 截断的半截译文不入库：en 保持 null，finally 走「恢复按钮可重点」路径（-03 逻辑不动），错误文案与 askJSON 截断分支对齐
       if (r.truncated) throw new Error(L('内容达到长度上限被截断了，建议重试或让它分段继续', 'Output hit the length limit and was truncated — retry or ask it to continue'))
       // #10：空译文同样不入库，按失败处理可重点
