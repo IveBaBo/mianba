@@ -129,6 +129,10 @@ h2 small, small { font-weight: normal; opacity: .65; }
         -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
 #tabs a { position: relative; display: grid; place-items: center; gap: 1px; font-size: var(--fs-micro); color: var(--text-2); opacity: .62; padding: var(--sp-1) 14px; }
 #tabs a .ico { font-size: var(--fs-icon); }
+/* B3-lite（2026-12-19-01）：emoji→内联 SVG。盒高钉住替换前 emoji 行盒（--fs-icon 20px × 1.35 = 27px = body 行高），
+   svg 居中 20×20——tab 条高/标签位/空态版面与 emoji 时代不跳；:has(> svg) 守卫让表外 emoji 文本回退保持原排版 */
+#tabs a .ico:has(> svg), .empty .eico:has(> svg) { display: flex; align-items: center; justify-content: center; height: calc(var(--fs-icon) * 1.35); }
+#tabs a .ico > svg, .empty .eico > svg { width: var(--fs-icon); height: var(--fs-icon); display: block; }
 #tabs a.on { opacity: 1; color: var(--accent); }
 #tabs a.on::after { content: ""; position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: var(--sp-5); height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
 body.notabs #tabs { display: none; }

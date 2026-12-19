@@ -1024,10 +1024,14 @@ ${S.resume ? `<a class="btn primary wide" href="#/new">${L('＋ 新建目标岗�
 
 // 空态组件（§3-10：图标+一句话+行动按钮）——纯展示拼装，行为零碰
 // action=`#/路由|文案` 渲染真链；act=`语句|文案` 渲染动作 button（第 6 期 C2：无路由的空态动作不再走 js 伪协议假链）
+// B3-lite（2026-12-19-01）：eico emoji→内联 SVG（sprite 住 index.html，stroke=currentColor 跟主题）。
+// 调用点接口零变——ico 参数照传，组件内查表映射；表外 emoji 原样文本回退（与改前排版一致，CSS :has(svg) 守卫）。
+const EICO_SVG = { '🎯': 'target', '🗺': 'map', '📦': 'box', '📡': 'antenna', '✅': 'check', '🎙': 'mic', '📒': 'note', '📖': 'book', '☕': 'coffee', '🛡': 'shield' }
+const eicoSVG = ico => EICO_SVG[ico] ? `<svg aria-hidden=true><use href="#i-${EICO_SVG[ico]}"/></svg>` : ico
 const emptyHTML = (ico, line, sub, action = '', act = '') => {
   const [href, label] = action ? action.split('|') : []
   const [code, btxt] = act ? act.split('|') : []
-  return `<div class="empty"><span class="eico">${ico}</span><p>${esc(line)}</p>${sub ? `<small>${esc(sub)}</small>` : ''}${href ? `<a class="btn" href="${href}">${esc(label)}</a>` : ''}${code ? `<button class="btn" onclick="${code}">${esc(btxt)}</button>` : ''}</div>`
+  return `<div class="empty"><span class="eico">${eicoSVG(ico)}</span><p>${esc(line)}</p>${sub ? `<small>${esc(sub)}</small>` : ''}${href ? `<a class="btn" href="${href}">${esc(label)}</a>` : ''}${code ? `<button class="btn" onclick="${code}">${esc(btxt)}</button>` : ''}</div>`
 }
 
 const domainsPage = () => `${back('#/')}<h1>${L('领域建模', 'Domain modeling')}</h1>
