@@ -133,6 +133,14 @@ h2 small, small { font-weight: normal; opacity: .65; }
    svg 居中 20×20——tab 条高/标签位/空态版面与 emoji 时代不跳；:has(> svg) 守卫让表外 emoji 文本回退保持原排版 */
 #tabs a .ico:has(> svg), .empty .eico:has(> svg) { display: flex; align-items: center; justify-content: center; height: calc(var(--fs-icon) * 1.35); }
 #tabs a .ico > svg, .empty .eico > svg { width: var(--fs-icon); height: var(--fs-icon); display: block; }
+/* B3 二期（2026-12-20-01）：me 行 emoji→SVG。.rico 盒高钉 body 行盒 27px（16px 正文 line-height:27）+
+   vertical-align:bottom 贴行盒底，inline-flex 不撑高行盒——.row 高度与 emoji 时代不跳；
+   svg 20×20 居中（图标档与 tab/空态一致）；selbar 划词条 chip：svg 16px 对齐 14px 文案、
+   gap 补回「📖 讲解」里的空格（flex 匿名项会吃掉文字首尾空白） */
+.row.more .rico:has(> svg) { display: inline-flex; align-items: center; height: calc(var(--fs-icon) * 1.35); vertical-align: bottom; }
+.row.more .rico > svg { width: var(--fs-icon); height: var(--fs-icon); display: block; }
+#selbar .chip:has(> svg) { gap: 6px; }
+#selbar .chip > svg { width: 16px; height: 16px; display: block; }
 #tabs a.on { opacity: 1; color: var(--accent); }
 #tabs a.on::after { content: ""; position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: var(--sp-5); height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
 body.notabs #tabs { display: none; }

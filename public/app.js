@@ -63,9 +63,10 @@ function applyLang() {
   document.title = L('面霸', 'Mianba')
   document.querySelectorAll('#tabs a').forEach(a => { const p = TABS[a.dataset.t]; if (p) a.querySelector('.tlabel').textContent = L(...p) })
   renderBusy() // busybar 文案随在途任务数走（0/1 个「AI 思考中」，≥2 个「AI 任务 N 个」），切语言顺带刷新
-  // 划词条按钮按 data-i 定位（#5：原来靠 chip 数量===2 猜位置，多一个按钮就错位）
-  const be = $('#selbar [data-i=explain]'); if (be) be.textContent = L('📖 讲解', '📖 Explain')
-  const bn = $('#selbar [data-i=note]'); if (bn) bn.textContent = L('📒 记笔记', '📒 Save note')
+  // 划词条按钮按 data-i 定位（#5：原来靠 chip 数量===2 猜位置，多一个按钮就错位）；
+  // B3 二期（2026-12-20-01）：图标已是 svg，只刷 .slabel 文字不碰图标节点
+  const be = $('#selbar [data-i=explain] .slabel'); if (be) be.textContent = L('讲解', 'Explain')
+  const bn = $('#selbar [data-i=note] .slabel'); if (bn) bn.textContent = L('记笔记', 'Save note')
   const ls = $('#app .loading small'); if (ls) ls.textContent = L('加载中…', 'Loading…')
   const qs = $('#qsearch'); if (qs) qs.setAttribute('aria-label', L('快速搜索', 'Quick search')) // 6e B5：dialog 标签随语言（openSearch 开层时也刷）
 }
@@ -1028,6 +1029,11 @@ ${S.resume ? `<a class="btn primary wide" href="#/new">${L('＋ 新建目标岗�
 // 调用点接口零变——ico 参数照传，组件内查表映射；表外 emoji 原样文本回退（与改前排版一致，CSS :has(svg) 守卫）。
 const EICO_SVG = { '🎯': 'target', '🗺': 'map', '📦': 'box', '📡': 'antenna', '✅': 'check', '🎙': 'mic', '📒': 'note', '📖': 'book', '☕': 'coffee', '🛡': 'shield' }
 const eicoSVG = ico => EICO_SVG[ico] ? `<svg aria-hidden=true><use href="#i-${EICO_SVG[ico]}"/></svg>` : ico
+
+// B3 二期（2026-12-20-01）：me 行 emoji→SVG。box/map/note/book 复用既有 symbol，
+// search/doc/chart 三枚新入 sprite（index.html）；.rico 盒高钉 body 行盒 27px（styles.css），
+// 行高与 emoji 时代不跳；行图标是行首装饰图（行有文字标签），svg aria-hidden。
+const rowIco = n => `<span class="rico"><svg aria-hidden=true><use href="#i-${n}"/></svg></span>`
 const emptyHTML = (ico, line, sub, action = '', act = '') => {
   const [href, label] = action ? action.split('|') : []
   const [code, btxt] = act ? act.split('|') : []
@@ -1137,7 +1143,7 @@ const delProject = id => {
 }
 
 const mePage = () => `<h1>${L('我的', 'Me')}</h1>
-<button class="row more" onclick="openSearch()">🔍 ${L('搜索', 'Search')}<small>${L('领域 / 课程节 / 目标 / 笔记 / 知识卡 · 快捷键 /', 'Domains / sections / targets / notes / cards · hotkey /')}</small></button>
+<button class="row more" onclick="openSearch()">${rowIco('search')} ${L('搜索', 'Search')}<small>${L('领域 / 课程节 / 目标 / 笔记 / 知识卡 · 快捷键 /', 'Domains / sections / targets / notes / cards · hotkey /')}</small></button>
 <h2>${L('外观', 'Appearance')}</h2>
 <div class="card">
 <div class=chips>${[['auto', L('🌓 跟随系统', '🌓 Auto')], ['light', L('☀️ 浅色', '☀️ Light')], ['dark', L('🌙 深色', '🌙 Dark')]].map(([v, n]) =>
@@ -1145,12 +1151,12 @@ const mePage = () => `<h1>${L('我的', 'Me')}</h1>
 <div class=chips>${[['zh', '中文'], ['en', 'English']].map(([v, n]) =>
   `<button class="chip ${langState() === v ? 'on' : ''}" onclick="setLang('${v}')">${n}</button>`).join('')}</div>
 </div>
-<a class="row more" href="#/resume">📄 ${L('我的简历', 'My resume')}<small>${S.resume ? L(`已录入 ${S.resume.length} 字`, `${S.resume.length} chars saved`) : L('还没添加', 'Not added yet')}</small></a>
-<a class="row more" href="#/projects">📦 ${L('项目档案', 'Project profiles')}<small>${L(`${S.projects?.length || 0} 个 · AI 回答会引用的真实项目细节`, `${S.projects?.length || 0} cards · real project details the AI cites in answers`)}</small></a>
-<a class="row more" href="#/market">📈 ${L('行情', 'Market')}<small>${L('薪资分布、技能要求 TOP、区域行情', 'Salary distribution, top skills, areas')}</small></a>
-<a class="row more" href="#/codemap">🗺 ${L('代码档案', 'Code archive')}<small>${L('真实系统结构化摘要 · 「考我」结合它出题与批判', 'Structured summaries of the real system · grounds "Quiz me" questions and critiques')}</small></a>
-<a class="row more" href="#/notes">📒 ${L('概念笔记', 'Concept notes')}<small>${L(`${S.notes?.length || 0} 条 · 阅读时划词收藏的概念`, `${S.notes?.length || 0} saved · terms collected while reading`)}</small></a>
-<a class="row more" href="#/history">📖 ${L('讲解历史', 'Explanations')}<small>${L(`${S.explains?.length || 0} 条 · 划词「讲解」过的都记着`, `${S.explains?.length || 0} records · every "Explain" tap is logged`)}</small></a>`
+<a class="row more" href="#/resume">${rowIco('doc')} ${L('我的简历', 'My resume')}<small>${S.resume ? L(`已录入 ${S.resume.length} 字`, `${S.resume.length} chars saved`) : L('还没添加', 'Not added yet')}</small></a>
+<a class="row more" href="#/projects">${rowIco('box')} ${L('项目档案', 'Project profiles')}<small>${L(`${S.projects?.length || 0} 个 · AI 回答会引用的真实项目细节`, `${S.projects?.length || 0} cards · real project details the AI cites in answers`)}</small></a>
+<a class="row more" href="#/market">${rowIco('chart')} ${L('行情', 'Market')}<small>${L('薪资分布、技能要求 TOP、区域行情', 'Salary distribution, top skills, areas')}</small></a>
+<a class="row more" href="#/codemap">${rowIco('map')} ${L('代码档案', 'Code archive')}<small>${L('真实系统结构化摘要 · 「考我」结合它出题与批判', 'Structured summaries of the real system · grounds "Quiz me" questions and critiques')}</small></a>
+<a class="row more" href="#/notes">${rowIco('note')} ${L('概念笔记', 'Concept notes')}<small>${L(`${S.notes?.length || 0} 条 · 阅读时划词收藏的概念`, `${S.notes?.length || 0} saved · terms collected while reading`)}</small></a>
+<a class="row more" href="#/history">${rowIco('book')} ${L('讲解历史', 'Explanations')}<small>${L(`${S.explains?.length || 0} 条 · 划词「讲解」过的都记着`, `${S.explains?.length || 0} records · every "Explain" tap is logged`)}</small></a>`
 
 const resumePage = () => `${back('#/')}<h1>${L('我的简历', 'My resume')}</h1>
 <label class=btn>${L('导入 PDF', 'Import PDF')}<input type=file accept=application/pdf hidden onchange="importPDF(this.files[0])"></label>
