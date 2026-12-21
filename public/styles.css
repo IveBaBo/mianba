@@ -141,6 +141,12 @@ h2 small, small { font-weight: normal; opacity: .65; }
 .row.more .rico > svg { width: var(--fs-icon); height: var(--fs-icon); display: block; }
 #selbar .chip:has(> svg) { gap: 6px; }
 #selbar .chip > svg { width: 16px; height: 16px; display: block; }
+/* B3 三期（2026-12-21-01）：me 主题 chips 🌓☀️🌙 emoji→sprite SVG（auto/sun/moon），同 selbar 口径——
+   svg 16px 对齐 14px 文案、gap 6 补回「🌓 跟随系统」里的空格；:has(> svg) 守卫圈住唯一带图标的
+   #app .chips（me 主题 3 枚），语言 chips 与他页 chips（STAGES/sheet/msg）无 svg 不波及；
+   chip 盒仍 min-height 36+inline-flex 居中——高度与 emoji 时代不跳 */
+#app .chips .chip:has(> svg) { gap: 6px; }
+#app .chips .chip > svg { width: 16px; height: 16px; display: block; }
 #tabs a.on { opacity: 1; color: var(--accent); }
 #tabs a.on::after { content: ""; position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: var(--sp-5); height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
 body.notabs #tabs { display: none; }

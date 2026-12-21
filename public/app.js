@@ -1146,8 +1146,8 @@ const mePage = () => `<h1>${L('我的', 'Me')}</h1>
 <button class="row more" onclick="openSearch()">${rowIco('search')} ${L('搜索', 'Search')}<small>${L('领域 / 课程节 / 目标 / 笔记 / 知识卡 · 快捷键 /', 'Domains / sections / targets / notes / cards · hotkey /')}</small></button>
 <h2>${L('外观', 'Appearance')}</h2>
 <div class="card">
-<div class=chips>${[['auto', L('🌓 跟随系统', '🌓 Auto')], ['light', L('☀️ 浅色', '☀️ Light')], ['dark', L('🌙 深色', '🌙 Dark')]].map(([v, n]) =>
-  `<button class="chip ${themeState() === v ? 'on' : ''}" onclick="setTheme('${v}')">${n}</button>`).join('')}</div>
+<div class=chips>${[['auto', 'auto', L('跟随系统', 'Auto')], ['light', 'sun', L('浅色', 'Light')], ['dark', 'moon', L('深色', 'Dark')]].map(([v, ic, n]) =>
+  `<button class="chip ${themeState() === v ? 'on' : ''}" onclick="setTheme('${v}')"><svg aria-hidden=true><use href="#i-${ic}"/></svg><span class=slabel>${n}</span></button>`).join('')}</div>
 <div class=chips>${[['zh', '中文'], ['en', 'English']].map(([v, n]) =>
   `<button class="chip ${langState() === v ? 'on' : ''}" onclick="setLang('${v}')">${n}</button>`).join('')}</div>
 </div>
