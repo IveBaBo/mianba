@@ -1291,6 +1291,10 @@ async function loadJobDetail(d, id) {
 // 只重画列表，搜索框不丢焦点；传入按钮时顺便重画按钮状态
 const isDesk = () => typeof matchMedia === 'function' && matchMedia('(min-width: 900px)').matches // 桌面双栏判据（第 4 期）
 function selectJob(id) { jf.sel = id; renderJobs() } // 桌面点左侧行→右侧预览（移动端不渲染行，不触发）
+// C1 轻量版（2026-12-22-01）：筛选零结果轻空态——原来一行裸 small，换 emptyHTML 组件（act 第五参动作通道首次实际使用）；
+// 💼 不在 EICO_SVG 映射表，按 B3-lite 口径回退文本 emoji 不动 sprite；清除=复位 jf 四键回 239 行默认口径
+const jobsEmpty = () => emptyHTML('💼', L('没有匹配的岗位', 'No matching jobs'), L('试试放宽筛选条件', 'Try relaxing your filters'), '', `resetJobFilters()|${L('清除筛选', 'Clear filters')}`)
+function resetJobFilters() { jf.view = 'todo'; jf.sort = 'new'; jf.q = ''; jf.sel = null; route() } // 整页重画（同 chips 点击 renderJobs(btn)→route() 口径）：搜索框值/chips .on 状态随 jobsPage 全新画
 const jobRow = (j, on) => `<button class="jrow${on ? ' on' : ''}" onclick="selectJob(${esc(JSON.stringify(j.id))})"><b>${j.first_seen?.startsWith(today()) ? `<span class=new>${L('新', 'NEW')}</span> ` : ''}${esc(j.job_name)}</b><small>${esc(join([j.brand_name, j.salary_desc || L('面议', 'Negotiable')]))}</small>${j.score != null ? `<span class="sc ${j.score >= 75 ? 'ok' : j.score >= 50 ? 'warn' : ''}">${j.score}</span>` : ''}</button>`
 function renderJobs(btn) {
   if (btn) return route()
@@ -1303,12 +1307,12 @@ function renderJobs(btn) {
   if (isDesk()) { // 桌面：左列表（紧凑行）+ 右详情预览（第 4 期 §4）
     const sel = list.find(j => j.id === jf.sel) || list[0]
     jf.sel = sel?.id || null
-    $('#jobs').innerHTML = `<small>${L(`${list.length} 个`, `${list.length} jobs`)}</small>` + (list.map(j => jobRow(j, j.id === jf.sel)).join('') || `<p><small>${L('没有匹配的岗位', 'No matching jobs')}</small></p>`)
+    $('#jobs').innerHTML = `<small>${L(`${list.length} 个`, `${list.length} jobs`)}</small>` + (list.map(j => jobRow(j, j.id === jf.sel)).join('') || jobsEmpty())
     const pv = $('#jobpreview')
-    if (pv) pv.innerHTML = sel ? jobCard(sel) : `<p><small>${L('没有匹配的岗位', 'No matching jobs')}</small></p>`
+    if (pv) pv.innerHTML = sel ? jobCard(sel) : jobsEmpty()
     return
   }
-  $('#jobs').innerHTML = `<small>${L(`${list.length} 个`, `${list.length} jobs`)}</small>` + (list.map(jobCard).join('') || `<p><small>${L('没有匹配的岗位', 'No matching jobs')}</small></p>`)
+  $('#jobs').innerHTML = `<small>${L(`${list.length} 个`, `${list.length} jobs`)}</small>` + (list.map(jobCard).join('') || jobsEmpty())
 }
 
 const gapCard = (t, g, i) => `<a class="card more gapc ${g.strength || 'none'}" href="#/g/${t.id}/${i}"><b>${icon(g)} ${esc(g.requirement)}</b>
