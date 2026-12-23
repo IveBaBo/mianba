@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/styles.css"><!-- UI 第 1 期拆出：token 底座（双主题/字阶/间距/圆角/动效/z 量表） -->
 </head>
 <body>
-<svg style="display:none" aria-hidden=true><!-- B3-lite（2026-12-19-01）图标 sprite：内联 symbol 零依赖零请求；24 网格 stroke=currentColor 随主题，tab 与空态 eico 共用（空态映射表在 app.js EICO_SVG）；B3 二期（2026-12-20-01）+3：me 行 rowIco 与 selbar 复用 box/map/note/book，新增 search/doc/chart；B3 三期（2026-12-21-01）+3：me 主题 chips 用 auto/sun/moon，sprite 16→19 -->
+<svg style="display:none" aria-hidden=true><!-- B3-lite（2026-12-19-01）图标 sprite：内联 symbol 零依赖零请求；24 网格 stroke=currentColor 随主题，tab 与空态 eico 共用（空态映射表在 app.js EICO_SVG）；B3 二期（2026-12-20-01）+3：me 行 rowIco 与 selbar 复用 box/map/note/book，新增 search/doc/chart；B3 三期（2026-12-21-01）+3：me 主题 chips 用 auto/sun/moon，sprite 16→19；💼 收束（2026-12-23-01）+1：jobs 零结果空态 i-briefcase 入表，sprite 19→20 -->
   <symbol id=i-home viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M3 10.8 12 3.5l9 7.3"/><path d="M5.5 9.7V20a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9.7"/><path d="M9.5 21v-5.5h5V21"/></symbol>
   <symbol id=i-clip viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h6"/></symbol>
   <symbol id=i-target viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill=currentColor stroke=none/></symbol>
@@ -33,6 +33,7 @@
   <symbol id=i-auto viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill=currentColor stroke=none/></symbol>
   <symbol id=i-sun viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
   <symbol id=i-moon viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+  <symbol id=i-briefcase viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></symbol>
 </svg>
 <div id="app"><div class=loading><span class=spin></span><small>加载中…</small></div></div>
 <nav id=tabs>

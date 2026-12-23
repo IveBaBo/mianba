@@ -1027,7 +1027,7 @@ ${S.resume ? `<a class="btn primary wide" href="#/new">${L('＋ 新建目标岗�
 // action=`#/路由|文案` 渲染真链；act=`语句|文案` 渲染动作 button（第 6 期 C2：无路由的空态动作不再走 js 伪协议假链）
 // B3-lite（2026-12-19-01）：eico emoji→内联 SVG（sprite 住 index.html，stroke=currentColor 跟主题）。
 // 调用点接口零变——ico 参数照传，组件内查表映射；表外 emoji 原样文本回退（与改前排版一致，CSS :has(svg) 守卫）。
-const EICO_SVG = { '🎯': 'target', '🗺': 'map', '📦': 'box', '📡': 'antenna', '✅': 'check', '🎙': 'mic', '📒': 'note', '📖': 'book', '☕': 'coffee', '🛡': 'shield' }
+const EICO_SVG = { '🎯': 'target', '🗺': 'map', '📦': 'box', '📡': 'antenna', '✅': 'check', '🎙': 'mic', '📒': 'note', '📖': 'book', '☕': 'coffee', '🛡': 'shield', '💼': 'briefcase' }
 const eicoSVG = ico => EICO_SVG[ico] ? `<svg aria-hidden=true><use href="#i-${EICO_SVG[ico]}"/></svg>` : ico
 
 // B3 二期（2026-12-20-01）：me 行 emoji→SVG。box/map/note/book 复用既有 symbol，
@@ -1292,7 +1292,7 @@ async function loadJobDetail(d, id) {
 const isDesk = () => typeof matchMedia === 'function' && matchMedia('(min-width: 900px)').matches // 桌面双栏判据（第 4 期）
 function selectJob(id) { jf.sel = id; renderJobs() } // 桌面点左侧行→右侧预览（移动端不渲染行，不触发）
 // C1 轻量版（2026-12-22-01）：筛选零结果轻空态——原来一行裸 small，换 emptyHTML 组件（act 第五参动作通道首次实际使用）；
-// 💼 不在 EICO_SVG 映射表，按 B3-lite 口径回退文本 emoji 不动 sprite；清除=复位 jf 四键回 239 行默认口径
+// 💼 收束（2026-12-23-01）：入 EICO_SVG 映射（i-briefcase，sprite 20），全 emptyHTML 调用点扫描零表外 emoji 回退残留；清除=复位 jf 四键回 239 行默认口径
 const jobsEmpty = () => emptyHTML('💼', L('没有匹配的岗位', 'No matching jobs'), L('试试放宽筛选条件', 'Try relaxing your filters'), '', `resetJobFilters()|${L('清除筛选', 'Clear filters')}`)
 function resetJobFilters() { jf.view = 'todo'; jf.sort = 'new'; jf.q = ''; jf.sel = null; route() } // 整页重画（同 chips 点击 renderJobs(btn)→route() 口径）：搜索框值/chips .on 状态随 jobsPage 全新画
 const jobRow = (j, on) => `<button class="jrow${on ? ' on' : ''}" onclick="selectJob(${esc(JSON.stringify(j.id))})"><b>${j.first_seen?.startsWith(today()) ? `<span class=new>${L('新', 'NEW')}</span> ` : ''}${esc(j.job_name)}</b><small>${esc(join([j.brand_name, j.salary_desc || L('面议', 'Negotiable')]))}</small>${j.score != null ? `<span class="sc ${j.score >= 75 ? 'ok' : j.score >= 50 ? 'warn' : ''}">${j.score}</span>` : ''}</button>`
