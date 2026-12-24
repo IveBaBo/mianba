@@ -131,6 +131,7 @@ function explainTerm(term, src, ctx) {
 // pin：固定期间讲解区不收起、层级最上，拖到哪儿就停哪儿；取消 pin 回默认底部
 let sheetPin = false
 let sheetTrigger = null // B5 延伸（2026-12-24-01，qsTrigger 口径）：打开时记触发元素（划词「讲解」钮等），关闭时回收
+const sheetFocusEnd = () => { const sh = $('#sheet'); if (sh?.classList.contains('show')) sh.focus() } // rework#1 第三枪：开层过渡收尾补聚焦；层已收（关层反向过渡的 end）则空操作
 function showSheet(rec) {
   const sh = $('#sheet')
   const a = document.activeElement // B5 延伸：先记触发元素再动焦点（重开时旧值作废；焦点已在浮层内不算触发）
@@ -143,10 +144,15 @@ ${hasEn(rec) ? `<div class="md tren">${md(rec.en)}</div>` : transHTML(rec, `trEx
   sh.classList.add('show')
   sh.setAttribute('aria-label', L('AI 讲解', 'AI explanation')) // B5 延伸：dialog 标签随语言（静态骨架由 applyLang 兜，同 openSearch 口径）
   // B5 延伸：焦点入浮层——落点=容器自身（tabindex=-1，index.html）：内容无输入框、收起钮在 chips 尾部（聚焦会跳滚动），
-  // 聚焦 dialog 根报 label，Tab 自然序达 pin/内容/收起。#sheet 的 visibility 走过渡（t=0 仍 hidden，focus 无效）——
-  // 同步先试一枪（pin 期间重开已可见即中），双 rAF 兜第二枪（过渡钟走起后 visibility 已翻 visible，实测两级才够）
+  // 聚焦 dialog 根报 label，Tab 自然序达 pin/内容/收起。#sheet 的 visibility 走过渡（styles.css 既有 var(--dur-2)=200ms）：
+  // 过渡钟未起步的 p=0 窗口 computed 仍 hidden、focus 无效——高负载帧能把前两枪全推进该窗口，若无第三枪则该次开层
+  // 焦点永不入浮层（rework#1：蔡荃复跑 8 次 5 败的根因）。三道幂等重试：①同步一枪（pin 重开已可见、
+  // reduced-motion 时长压 .01ms 即翻时即中）②双 rAF（常规帧 ~2 帧后钟已走起即中）③transitionend 一次性兜底——
+  // 无论钟何时起步，t=1 时必已 visible，保证有恢复路径；子元素过渡冒泡的 end 同样晚于钟起步故安全，
+  // 关层反向过渡的 end 被 .show 守卫拦成空操作
   sh.focus()
   requestAnimationFrame(() => requestAnimationFrame(() => sh.focus()))
+  sh.addEventListener('transitionend', sheetFocusEnd, { once: true })
   bindSheetDrag()
 }
 function togglePin() {
@@ -170,7 +176,8 @@ const hideSheet = () => {
   getSelection()?.removeAllRanges?.()
   $('#selbar')?.classList.remove('show')
   // B5 延伸：关层焦点回收触发元素（closeSearch 口径）——元素仍在 DOM 才回收；已随导航重画则自然回落 body（与旧行为一致）；
-  // 触发元素=selbar 钮时它已随本函数藏起（visibility:hidden 聚焦无效），效果同为回落 body
+  // 触发元素=selbar 钮时它刚随本函数开始淡出：关层过渡未完期间仍 computed visible 可聚焦，back.focus() 会短暂落在淡出中的
+  // 钮上，过渡收尾 visibility 翻 hidden 后浏览器把焦点修正回 body——终态与回落 body 一致（rework#1 注释校准）
   const back = sheetTrigger
   sheetTrigger = null
   if (back && back.isConnected) back.focus()
