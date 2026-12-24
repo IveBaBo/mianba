@@ -69,6 +69,8 @@ function applyLang() {
   const bn = $('#selbar [data-i=note] .slabel'); if (bn) bn.textContent = L('记笔记', 'Save note')
   const ls = $('#app .loading small'); if (ls) ls.textContent = L('加载中…', 'Loading…')
   const qs = $('#qsearch'); if (qs) qs.setAttribute('aria-label', L('快速搜索', 'Quick search')) // 6e B5：dialog 标签随语言（openSearch 开层时也刷）
+  const sh = $('#sheet'); if (sh) sh.setAttribute('aria-label', L('AI 讲解', 'AI explanation')) // B5 延伸（2026-12-24-01）：sheet dialog 标签随语言（showSheet 开层时也刷）
+  const sb = $('#selbar'); if (sb) sb.setAttribute('aria-label', L('划词工具条', 'Selection toolbar')) // B5 延伸：selbar toolbar 标签随语言
 }
 function setLang(l) { localStorage.setItem('mianba.lang', l); applyLang(); route() }
 applyLang() // 静态骨架先翻好；页面内字符串在各自渲染处 L()，切语言走 route() 重画
@@ -128,14 +130,23 @@ function explainTerm(term, src, ctx) {
 
 // pin：固定期间讲解区不收起、层级最上，拖到哪儿就停哪儿；取消 pin 回默认底部
 let sheetPin = false
+let sheetTrigger = null // B5 延伸（2026-12-24-01，qsTrigger 口径）：打开时记触发元素（划词「讲解」钮等），关闭时回收
 function showSheet(rec) {
   const sh = $('#sheet')
+  const a = document.activeElement // B5 延伸：先记触发元素再动焦点（重开时旧值作废；焦点已在浮层内不算触发）
+  sheetTrigger = a && a !== document.body && !sh.contains(a) ? a : null
   if (!sheetPin) resetSheetPos() // #3：未 pin 时新讲解回默认底部位置；pin 期间保持用户摆的位置
   document.body.classList.add('sheetopen') // 浮层单宿主（第 3 期 §4）：讲解在场时 busybar 收 8px 圆点让位
   sh.innerHTML = `<div class="card md"><div class=shead id=shead><span class=shandle><b>${esc(rec.term)}</b> <small style="display:inline">${esc(rec.src)}</small></span><button class="chip ${sheetPin ? 'on' : ''}" onclick="togglePin()">📌</button></div>${md(rec.explain)}
 ${hasEn(rec) ? `<div class="md tren">${md(rec.en)}</div>` : transHTML(rec, `trExplain(this, '${rec.id}')`)}
 <div class=chips>${deepHTML(rec)}<button class="chip on" onclick="noteTerm(${esc(JSON.stringify(rec.term))}, ${esc(JSON.stringify(rec.deep || rec.explain || ''))}, ${esc(JSON.stringify(rec.src))})">${L('📒 记到笔记', '📒 Save to notes')}</button><button class="chip" onclick="location.hash='#/history'">${L('🕘 历史', '🕘 History')}</button><button class="chip" onclick="hideSheet()">${L('收起', 'Dismiss')}</button></div></div>`
   sh.classList.add('show')
+  sh.setAttribute('aria-label', L('AI 讲解', 'AI explanation')) // B5 延伸：dialog 标签随语言（静态骨架由 applyLang 兜，同 openSearch 口径）
+  // B5 延伸：焦点入浮层——落点=容器自身（tabindex=-1，index.html）：内容无输入框、收起钮在 chips 尾部（聚焦会跳滚动），
+  // 聚焦 dialog 根报 label，Tab 自然序达 pin/内容/收起。#sheet 的 visibility 走过渡（t=0 仍 hidden，focus 无效）——
+  // 同步先试一枪（pin 期间重开已可见即中），双 rAF 兜第二枪（过渡钟走起后 visibility 已翻 visible，实测两级才够）
+  sh.focus()
+  requestAnimationFrame(() => requestAnimationFrame(() => sh.focus()))
   bindSheetDrag()
 }
 function togglePin() {
@@ -152,11 +163,18 @@ const hideSheet = () => {
     $('#selbar')?.classList.remove('show')
     return
   }
-  $('#sheet')?.classList.remove('show')
+  const sh = $('#sheet')
+  sh?.classList.remove('show')
   document.body.classList.remove('sheetopen')
   resetSheetPos()
   getSelection()?.removeAllRanges?.()
   $('#selbar')?.classList.remove('show')
+  // B5 延伸：关层焦点回收触发元素（closeSearch 口径）——元素仍在 DOM 才回收；已随导航重画则自然回落 body（与旧行为一致）；
+  // 触发元素=selbar 钮时它已随本函数藏起（visibility:hidden 聚焦无效），效果同为回落 body
+  const back = sheetTrigger
+  sheetTrigger = null
+  if (back && back.isConnected) back.focus()
+  else if (sh && sh.contains(document.activeElement)) document.activeElement.blur() // 无触发元素：不留焦点在已藏浮层内，回落 body
 }
 // 拖动：抓标题区整块拖。Pointer Events 一套同时覆盖桌面鼠标和移动端触摸
 function bindSheetDrag() {
@@ -1837,6 +1855,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { // 2026-12-09-01：搜索浮层开着且焦点已不在输入框（上面豁免拦过）→ 先关层；否则收历史（现状）。两种都 preventDefault
     const q = $('#qsearch')
     if (q && !q.hidden) { e.preventDefault(); closeSearch() }
+    else if ($('#sheet')?.classList.contains('show')) { e.preventDefault(); hideSheet() } // B5 延伸（2026-12-24-01）：sheet 在场 Esc 关（pin 期间沿用收起语义只清选区）；排 rHist 前——dialog 先于页内面板；上方输入态豁免不动（sheet 内无输入框，打字零误触）
     else if (rHistOpen) { e.preventDefault(); rHistOpen = false; syncRHist() }
     return
   }
