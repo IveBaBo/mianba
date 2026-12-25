@@ -386,7 +386,7 @@ function toast(msg) {
     if (m == null) { toastBusy = false; return }
     toastBusy = true
     let t = $('#toast')
-    if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t) }
+    if (!t) { t = document.createElement('div'); t.id = 'toast'; t.setAttribute('role', 'status'); t.setAttribute('aria-live', 'polite'); document.body.appendChild(t) } // a11y 收尾（2026-12-25-01）：动态提示可感知；元素常驻只隐（.show 控可见），首条起即稳定 live 区
     t.textContent = m
     t.classList.add('show')
     clearTimeout(toastTimer)
@@ -435,11 +435,14 @@ const notifyHTML = t => t.ok
   : `❌ ${esc(t.label)}${L('失败：', ' failed: ')}${esc(String(t.msg).slice(0, 120))}`
 // busybar 聚合显示：1 个任务照旧「AI 思考中 + 秒数」；≥2 个「AI 任务 N 个」；秒数 = 最长在途任务已跑秒数。
 // body.busy 只控可见性、不吞点击（CSS 本就不禁交互，现状保持）
+// a11y 收尾（2026-12-25-01）：live 区口径=#busylabel（role=status+aria-live=polite，index.html 静态挂）——
+// 刻意不落整条 #busybar：busysec 每秒走字，整条做 live 区读屏会逐秒刷播；空闲清空 label 让 0→1 是
+// 「空→文案」真变化（live 区可见时文本突变才播报），起/止/任务数变化/切语言全部走同一条真变化路径
 function renderBusy() {
   busy = busyM.size > 0 // 兼容镜像同步
   document.body.classList.toggle('busy', busy)
   const bl = $('#busylabel')
-  if (bl) bl.textContent = busyM.size > 1 ? L(`AI 任务 ${busyM.size} 个`, `${busyM.size} AI tasks`) : L('AI 思考中', 'AI thinking')
+  if (bl) bl.textContent = busyM.size ? (busyM.size > 1 ? L(`AI 任务 ${busyM.size} 个`, `${busyM.size} AI tasks`) : L('AI 思考中', 'AI thinking')) : ''
   clearInterval(busyTick); busyTick = null
   if (busyM.size) busyTick = setInterval(() => {
     const el = $('#busysec')
