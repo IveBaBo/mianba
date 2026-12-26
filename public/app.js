@@ -397,7 +397,7 @@ function toast(msg) {
 // 页内错误条（第 3 期 alert 收编）：同页错误不再砸脸 modal，固定条给原因、点掉或 6s 自消、route 换页即清
 function pageErr(msg) {
   let t = $('#pageerr')
-  if (!t) { t = document.createElement('div'); t.id = 'pageerr'; document.body.appendChild(t) }
+  if (!t) { t = document.createElement('div'); t.id = 'pageerr'; t.setAttribute('role', 'alert'); document.body.appendChild(t) } // a11y 收尾续（2026-12-26-03）：错误条=assertive 级——role=alert 隐式 aria-live=assertive+aria-atomic=true（错误要即时播报）；点掉/6s 自消/换页 remove 后下次重建同样带语义；与 12-25-01 toast/busylabel 的 polite 口径分工：polite=不打断提示，assertive=错误
   t.innerHTML = `<span>${esc(String(msg))}</span><button aria-label="${L('关闭', 'Close')}">✕</button>`
   t.onclick = () => t?.remove()
   t.classList.add('show')
@@ -420,6 +420,9 @@ function notify(kind, html, hash, ms) { // 第 3 期队列化（§4）：多条�
     notifyBusy = true
     let t = $('#notify')
     if (!t) { t = document.createElement('div'); t.id = 'notify'; document.body.appendChild(t) }
+    // a11y 收尾续（2026-12-26-03）：按消息语义定 live 级——成功（ok）role=status+aria-live=polite（好消息不打断），失败（bad）role=alert+aria-live=assertive（含错误原因，即时播报）；元素常驻只隐（.show 控可见），每次显示先挂语义再填文，首条起即稳定 live 区
+    t.setAttribute('role', n.kind === 'bad' ? 'alert' : 'status')
+    t.setAttribute('aria-live', n.kind === 'bad' ? 'assertive' : 'polite')
     t.className = n.kind + (n.hash ? ' go' : '')
     t.innerHTML = n.html
     t.onclick = () => { clearTimeout(notifyTimer); t.classList.remove('show'); setTimeout(pump, 300) ; if (n.hash) location.hash = n.hash }
